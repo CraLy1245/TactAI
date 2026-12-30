@@ -1,9 +1,12 @@
 import type {
+  BuilderChatMessage,
   ChatMessage,
+  CustomizeChatResult,
   DodgedQuestion,
   DraftCheckResult,
   HealthResponse,
   PlaybookItem,
+  RandomScenarioResult,
   ReviewReport,
   Scenario,
   ScreenshotAnalysisResult,
@@ -64,13 +67,57 @@ export const api = {
       initialGuard?: number;
       initialConcession?: number;
       initialUrgency?: number;
-      source?: "custom" | "screenshot";
+      source?: "random" | "chat_custom" | "custom" | "screenshot";
     }
   ) {
     return requestJson<{ scenario: Scenario }>(baseUrl, "/api/scenarios", {
       method: "POST",
       body: JSON.stringify(payload),
     });
+  },
+
+  generateRandomScenario(
+    baseUrl: string,
+    payload: {
+      difficulty?: string;
+      category?: string;
+      excludeTitles?: string[];
+      sellerProfile?: SellerProfile;
+      autoSave?: boolean;
+    }
+  ) {
+    return requestJson<RandomScenarioResult>(baseUrl, "/api/scenarios/random", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  customizeScenarioChat(
+    baseUrl: string,
+    payload: {
+      messages: BuilderChatMessage[];
+      sellerProfile?: SellerProfile;
+      forceGenerate?: boolean;
+    }
+  ) {
+    return requestJson<{ result: CustomizeChatResult }>(
+      baseUrl,
+      "/api/scenarios/customize-chat",
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }
+    );
+  },
+
+  deleteScenario(baseUrl: string, id: string) {
+    return requestJson<{ ok: boolean; id: string }>(
+      baseUrl,
+      `/api/scenarios/${id}`,
+      {
+        method: "DELETE",
+      }
+    );
   },
 
   analyzeScreenshots(

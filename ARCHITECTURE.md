@@ -36,15 +36,15 @@ Machine-readable architecture map for AI coding agents and engineers working in 
 | --- | --- |
 | `apps/api/.env.example` | Env template: `PORT`, `HOST`, `DATABASE_URL`, `GEMINI_API_KEY`, `GEMINI_FAST_MODEL`, `GEMINI_REASONING_MODEL`, `ALLOW_DEMO_FALLBACK` |
 | `apps/api/prisma/schema.prisma` | SQLite schema with 5 models (`Scenario`, `Session`, `Message`, `ReviewReport`, `PlaybookItem`) |
-| `apps/api/prisma/seed.ts` | Idempotent seed: upserts 3 preset scenarios and refreshes 5 `source: "preset"` playbook items without deleting user-created items |
+| `apps/api/prisma/seed.ts` | Idempotent seed: deletes legacy `isPreset: true` scenarios and refreshes 5 `source: "preset"` playbook items without deleting user-created items |
 | `apps/api/src/config.ts` | Loads `dotenv/config`; exports `config`, `getGeminiApiKey()`, `isGeminiConfigured()`, `getActiveAiMode()` |
 | `apps/api/src/db.ts` | Singleton `prisma` (`PrismaClient`) |
-| `apps/api/src/types.ts` | Shared interfaces (`SellerProfile`, `StateMetrics`, `StateDelta`, `DodgedQuestion`, `OpponentTurnResult`, `DraftCheckResult`, `DimensionScore`, `ReviewMoment`, `ReviewResult`, `ScreenshotAnalysisResult`) and helpers (`clamp`, `safeJsonParse`, `computeGrade`) |
+| `apps/api/src/types.ts` | Shared interfaces (`SellerProfile`, `StateMetrics`, `StateDelta`, `DodgedQuestion`, `OpponentTurnResult`, `DraftCheckResult`, `DimensionScore`, `ReviewMoment`, `ReviewResult`, `ScreenshotAnalysisResult`, `BuilderChatMessage`, `RandomScenarioResult`, `CustomizeChatResult`) and helpers (`clamp`, `safeJsonParse`, `computeGrade`) |
 | `apps/api/src/serializers.ts` | `serializeScenario(s)` (parses JSON columns), `toScenarioSnapshot(s)` |
-| `apps/api/src/services/geminiService.ts` | Live `@google/genai` Interactions API calls (`generateOpponentTurn`, `analyzeDraftCheck`, `generateReviewReport`, `analyzeWeChatScreenshots`), `STYLE_GUARDRAIL`, automatic reasoning-to-fast model fallback, and fallback routing to `demoEngine.ts` when key is empty |
-| `apps/api/src/services/demoEngine.ts` | Keyword-aware local simulator implementing all 4 AI functions (`demoOpponentTurn`, `demoDraftCheck`, `demoReviewReport`, `demoScreenshotAnalysis`) |
+| `apps/api/src/services/geminiService.ts` | Live `@google/genai` Interactions API calls (`generateOpponentTurn`, `analyzeDraftCheck`, `generateReviewReport`, `analyzeWeChatScreenshots`, `generateRandomScenario`, `customizeScenarioChat`), `STYLE_GUARDRAIL`, automatic reasoning-to-fast model fallback, and fallback routing to `demoEngine.ts` when key is empty |
+| `apps/api/src/services/demoEngine.ts` | Keyword-aware local simulator implementing all 6 AI functions (`demoOpponentTurn`, `demoDraftCheck`, `demoReviewReport`, `demoScreenshotAnalysis`, `demoRandomScenario`, `demoCustomizeScenarioChat`) |
 | `apps/api/src/routes/health.ts` | `GET /api/health` |
-| `apps/api/src/routes/scenarios.ts` | `GET /api/scenarios`, `POST /api/scenarios`, `POST /api/scenarios/from-screenshots` |
+| `apps/api/src/routes/scenarios.ts` | `GET /api/scenarios`, `POST /api/scenarios`, `DELETE /api/scenarios/:id`, `POST /api/scenarios/random`, `POST /api/scenarios/customize-chat`, `POST /api/scenarios/from-screenshots` |
 | `apps/api/src/routes/sessions.ts` | `POST /api/sessions`, `GET /api/sessions`, `GET /api/sessions/:id`, `PATCH /api/sessions/:id`, `POST /api/sessions/:id/message`, `POST /api/sessions/:id/review` |
 | `apps/api/src/routes/coach.ts` | `POST /api/coach/draft-check` |
 | `apps/api/src/routes/playbook.ts` | `GET /api/playbook`, `POST /api/playbook`, `PUT /api/playbook/:id`, `DELETE /api/playbook/:id` |
@@ -54,17 +54,17 @@ Machine-readable architecture map for AI coding agents and engineers working in 
 | Path | Responsibility & Key Exports |
 | --- | --- |
 | `apps/mobile/app.json` | App name, scheme `dealforge`, dark UI, photo library permissions, `web.output: "single"` |
-| `apps/mobile/app/_layout.tsx` | Root `Stack` (`(tabs)`, `chat/[id]`, `report/[sessionId]`, `screenshot-import`, `scenario-create`), `SafeAreaProvider`, `AppSettingsProvider` |
+| `apps/mobile/app/_layout.tsx` | Root `Stack` (`(tabs)`, `chat/[id]`, `report/[sessionId]`, `screenshot-import`, `scenario-builder`), `SafeAreaProvider`, `AppSettingsProvider` |
 | `apps/mobile/app/+not-found.tsx` | Fallback route linking back to `/(tabs)` |
 | `apps/mobile/app/(tabs)/_layout.tsx` | 4-tab bottom bar: `index` (实战大厅), `chats` (模拟聊天), `reports` (战绩复盘), `playbook` (话术设置) |
-| `apps/mobile/app/(tabs)/index.tsx` | Tab 1: screenshot import card, difficulty filter pills, scenario cards with initial metrics and `开始实战`, header `+` to create custom scenario |
+| `apps/mobile/app/(tabs)/index.tsx` | Tab 1: random scenario generator card (difficulty chips + reroll + start), conversational builder entry, screenshot import entry, and user-saved scenarios list (source filter + delete modal); no preset scenarios |
 | `apps/mobile/app/(tabs)/chats.tsx` | Tab 2: WeChat-style list of active and completed sessions with stage pill, score badge, and last message preview |
 | `apps/mobile/app/(tabs)/reports.tsx` | Tab 3: KPI summary, SVG `ScoreTrendChart`, completed review cards |
 | `apps/mobile/app/(tabs)/playbook.tsx` | Tab 4: segmented control switching between Playbook CRUD (5 tag filters, create/edit modal, `ConfirmModal` delete, 1-tap copy) and Settings (`SellerProfile`, `API_BASE_URL`, live `/api/health` diagnostics) |
 | `apps/mobile/app/chat/[id].tsx` | Full-screen Chat Arena (tab bar hidden): mode toggle (`training` / `blind`), `MetricBar`, `DodgeAlertBanner`, split 1-2 opponent bubbles with tap/long-press inner monologue card, `把关` button opening `CoachSheet`, `结束并复盘` button |
 | `apps/mobile/app/report/[sessionId].tsx` | Post-match review: grade circle, 6-axis SVG `RadarChart`, dimension bars, highlights and mistakes with inner thoughts and reference rewrites, 1-tap save to playbook, blind-mode rematch |
 | `apps/mobile/app/screenshot-import.tsx` | Multi-image picker (1-5 screenshots) + sample loader, note input, multimodal analysis output, copy/save suggested replies, clone opponent and start session |
-| `apps/mobile/app/scenario-create.tsx` | Form to create custom scenario (`POST /api/scenarios`) and launch session immediately |
+| `apps/mobile/app/scenario-builder.tsx` | Multi-turn conversational scenario customizer (`POST /api/scenarios/customize-chat`), starter prompt pills, force-generate option, inline draft preview card, and one-tap save and start |
 | `apps/mobile/src/theme.ts` | Dark business color tokens, spacing, radii, `PLAYBOOK_TAGS`, `getDifficultyBadgeStyle`, `getStageLabel` |
 | `apps/mobile/src/types.ts` | Client TypeScript types mirroring backend JSON contracts |
 | `apps/mobile/src/utils/native.ts` | `triggerHaptic`, `copyText`, `pickWeChatScreenshots`, `formatShortTime` |
@@ -81,7 +81,7 @@ Machine-readable architecture map for AI coding agents and engineers working in 
 
 SQLite database: `apps/api/prisma/dev.db` (gitignored). Defined in `apps/api/prisma/schema.prisma`.
 
-- **`Scenario`**: `id`, `slug?` (unique for presets), `title`, `difficulty` (`地狱级` | `进阶` | `高压` | `实战克隆` | `自定义`), `category`, `description`, `opponentName`, `opponentRole`, `opponentCompany`, `opponentAvatar`, `persona`, `dealContext`, `hiddenTrapsJson`, `keyQuestionsJson`, `openingMessagesJson`, `initialTrust`, `initialGuard`, `initialConcession`, `initialUrgency`, `source` (`preset` | `custom` | `screenshot`), `isPreset`.
+- **`Scenario`**: `id`, `slug?`, `title`, `difficulty` (`地狱级` | `进阶` | `高压` | `实战克隆` | `自定义`), `category`, `description`, `opponentName`, `opponentRole`, `opponentCompany`, `opponentAvatar`, `persona`, `dealContext`, `hiddenTrapsJson`, `keyQuestionsJson`, `openingMessagesJson`, `initialTrust`, `initialGuard`, `initialConcession`, `initialUrgency`, `source` (`random` | `chat_custom` | `custom` | `screenshot`), `isPreset` (always `false` for newly created scenarios; presets removed).
 - **`Session`**: `id`, `scenarioId` (cascade delete), `mode` (`training` | `blind`), `status` (`active` | `completed`), `stageStatus` (`opening` | `probing` | `bargaining` | `closing` | `stalled` | `collapsed`), `trust`, `guard`, `concession`, `urgency`, `lastDeltaJson?`, `lastDodgedJson`, `sellerProfileJson`, `turnCount`.
 - **`Message`**: `id`, `sessionId` (cascade delete), `role` (`user` | `opponent` | `system`), `content`, `turnIndex`, `bubbleIndex`, `innerMonologue?`, `stateDeltaJson?`, `dodgedQuestionsJson?`, `stageStatus?`, `aiMode?` (`preset` | `gemini` | `demo`). Indexed by `[sessionId, createdAt]`.
 - **`ReviewReport`**: `id`, `sessionId` (unique, cascade delete), `overallScore` (0-100), `grade` (`S` | `A` | `B` | `C` | `D`), `summary`, `dimensionsJson` (6 fixed keys: `trust`, `pacing`, `anchor`, `probing`, `riskControl`, `cta`), `highlightsJson`, `mistakesJson`, `nextDrillTip`, `modelUsed`, `fallbackUsed`, `aiMode`.
@@ -94,7 +94,10 @@ SQLite database: `apps/api/prisma/dev.db` (gitignored). Defined in `apps/api/pri
 | `GET` | `/api/health` | none | `{ ok, dbOk, scenarioCount, geminiConfigured, aiMode, demoFallbackEnabled, models: { fast, reasoning } }` |
 | `GET` | `/api/scenarios` | none | `{ scenarios: Scenario[] }` |
 | `POST` | `/api/scenarios` | `{ title, difficulty, category, description, opponentName, opponentRole, opponentCompany, persona, dealContext, hiddenTraps, keyQuestions, openingMessages, initial*, source }` | `201 { scenario }` |
+| `POST` | `/api/scenarios/random` | `{ difficulty?, category?, excludeTitles?, sellerProfile?, autoSave? }` | `{ draft, scenario: Scenario \| null, aiMode, modelUsed }` |
+| `POST` | `/api/scenarios/customize-chat` | `{ messages: [{ role, content }], sellerProfile?, forceGenerate? }` | `{ result: { reply, ready, missingHints, scenarioDraft, aiMode, modelUsed } }` |
 | `POST` | `/api/scenarios/from-screenshots` | `{ images: [{ base64, mimeType }] (1-5), note?, sellerProfile?, autoCreateScenario? }` | `201 { analysis: ScreenshotAnalysisResult, scenario: Scenario \| null }` |
+| `DELETE` | `/api/scenarios/:id` | none | `{ ok: true, id }` |
 | `POST` | `/api/sessions` | `{ scenarioId, mode?, sellerProfile? }` | `201 { session: SessionDetail }` (seeded with opening opponent bubbles) |
 | `GET` | `/api/sessions` | `?status=active\|completed` | `{ sessions: SessionSummary[] }` |
 | `GET` | `/api/sessions/:id` | none | `{ session: SessionDetail }` |
@@ -119,6 +122,8 @@ HTTP Route
          - generateOpponentTurn()      -> GEMINI_FAST_MODEL (default: gemini-helium)
          - analyzeDraftCheck()         -> GEMINI_FAST_MODEL (default: gemini-helium)
          - analyzeWeChatScreenshots()  -> GEMINI_FAST_MODEL (inline base64 image parts)
+         - generateRandomScenario()    -> GEMINI_FAST_MODEL (default: gemini-helium)
+         - customizeScenarioChat()     -> GEMINI_FAST_MODEL (default: gemini-helium)
          - generateReviewReport()      -> GEMINI_REASONING_MODEL (default: gemini-4-neon)
                                           on quota/429/403/404/5xx -> fallback to GEMINI_FAST_MODEL (fallbackUsed: true)
 ```
@@ -127,7 +132,7 @@ Key implementation details:
 - Every structured output uses `response_format: { type: "text", mime_type: "application/json", schema }`.
 - `parseJsonResponse` strips optional markdown code fences before `JSON.parse`.
 - All metrics are clamped to `[0, 100]` and deltas to `[-25, 25]` (`[-20, 20]` in demo mode).
-- `STYLE_GUARDRAIL` is appended to all 4 Gemini system instructions to forbid emojis, decorative symbols, slash templates, and AI buzzwords.
+- `STYLE_GUARDRAIL` is appended to all 6 Gemini system instructions to forbid emojis, decorative symbols, slash templates, and AI buzzwords.
 - Screenshot base64 strings have any `data:<mime>;base64,` prefix stripped before passing into `input`.
 
 ## 6. Mobile Runtime Data Flow

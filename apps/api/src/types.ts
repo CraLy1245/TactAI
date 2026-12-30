@@ -146,6 +146,26 @@ export interface ScreenshotAnalysisResult {
   modelUsed: string;
 }
 
+export interface BuilderChatMessage {
+  role: "user" | "assistant";
+  content: string;
+}
+
+export interface RandomScenarioResult {
+  scenario: ExtractedScenarioInput;
+  aiMode: "gemini" | "demo";
+  modelUsed: string;
+}
+
+export interface CustomizeChatResult {
+  reply: string;
+  ready: boolean;
+  missingHints: string[];
+  scenarioDraft: ExtractedScenarioInput | null;
+  aiMode: "gemini" | "demo";
+  modelUsed: string;
+}
+
 export function clamp(value: number, min: number, max: number): number {
   if (!Number.isFinite(value)) return min;
   return Math.max(min, Math.min(max, Math.round(value)));

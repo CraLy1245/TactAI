@@ -1,9 +1,13 @@
 import { GoogleGenAI } from "@google/genai";
 import { config, getGeminiApiKey, isGeminiConfigured } from "../config.js";
 import type {
+  BuilderChatMessage,
+  CustomizeChatResult,
   DimensionScore,
   DraftCheckResult,
+  ExtractedScenarioInput,
   OpponentTurnResult,
+  RandomScenarioResult,
   ReviewResult,
   ScreenshotAnalysisResult,
   SellerProfile,
@@ -12,8 +16,10 @@ import type {
 } from "../types.js";
 import { clamp, computeGrade } from "../types.js";
 import {
+  demoCustomizeScenarioChat,
   demoDraftCheck,
   demoOpponentTurn,
+  demoRandomScenario,
   demoReviewReport,
   demoScreenshotAnalysis,
   type HistoryMessage,
@@ -747,6 +753,243 @@ export async function analyzeWeChatScreenshots(params: {
       initialConcession: clamp(ex?.initialConcession ?? 20, 5, 80),
       initialUrgency: clamp(ex?.initialUrgency ?? 40, 10, 90),
     },
+    aiMode: "gemini",
+    modelUsed: config.fastModel,
+  };
+}
+
+const SCENARIO_DRAFT_PROPERTIES = {
+  title: { type: "string" },
+  difficulty: { type: "string", enum: ["进阶", "高压", "地狱级"] },
+  category: { type: "string" },
+  description: { type: "string" },
+  opponentName: { type: "string" },
+  opponentRole: { type: "string" },
+  opponentCompany: { type: "string" },
+  opponentAvatar: { type: "string" },
+  persona: { type: "string" },
+  dealContext: { type: "string" },
+  hiddenTraps: { type: "array", items: { type: "string" } },
+  keyQuestions: { type: "array", items: { type: "string" } },
+  openingMessages: {
+    type: "array",
+    description: "1到2条模拟真人在微信开场发的短句",
+    items: { type: "string" },
+  },
+  initialTrust: { type: "integer" },
+  initialGuard: { type: "integer" },
+  initialConcession: { type: "integer" },
+  initialUrgency: { type: "integer" },
+};
+
+const SCENARIO_DRAFT_REQUIRED = [
+  "title",
+  "difficulty",
+  "category",
+  "description",
+  "opponentName",
+  "opponentRole",
+  "opponentCompany",
+  "opponentAvatar",
+  "persona",
+  "dealContext",
+  "hiddenTraps",
+  "keyQuestions",
+  "openingMessages",
+  "initialTrust",
+  "initialGuard",
+  "initialConcession",
+  "initialUrgency",
+];
+
+const SCENARIO_DRAFT_SCHEMA = {
+  type: "object",
+  properties: SCENARIO_DRAFT_PROPERTIES,
+  required: SCENARIO_DRAFT_REQUIRED,
+};
+
+const CUSTOMIZE_CHAT_SCHEMA = {
+  type: "object",
+  properties: {
+    reply: {
+      type: "string",
+      description: "给用户的简短自然中文回复，1到3句，不带套话。",
+    },
+    ready: {
+      type: "boolean",
+      description: "信息是否已足够生成完整场景草案",
+    },
+    missingHints: {
+      type: "array",
+      description: "还缺的关键点提示，ready 为 true 时返回空数组",
+      items: { type: "string" },
+    },
+    scenarioDraft: {
+      type: "object",
+      properties: SCENARIO_DRAFT_PROPERTIES,
+      required: SCENARIO_DRAFT_REQUIRED,
+    },
+  },
+  required: ["reply", "ready", "missingHints"],
+};
+
+function normalizeExtractedScenario(
+  ex: Partial<ExtractedScenarioInput> | null | undefined,
+  fallbackTitle = "自定义供应链谈判"
+): ExtractedScenarioInput {
+  const oppName = String(ex?.opponentName || "供应商销售").trim();
+  return {
+    title: String(ex?.title || fallbackTitle).trim(),
+    difficulty: String(ex?.difficulty || "进阶").trim(),
+    category: String(ex?.category || "供应链谈判").trim(),
+    description: String(ex?.description || "跨境供应链微信谈判练习场景").trim(),
+    opponentName: oppName,
+    opponentRole: String(ex?.opponentRole || "业务经理").trim(),
+    opponentCompany: String(ex?.opponentCompany || "合作源头工厂").trim(),
+    opponentAvatar: String(ex?.opponentAvatar || oppName.slice(0, 1) || "厂").slice(0, 1),
+    persona: String(ex?.persona || "说话简短口语化，看重真实体量和利润的工厂销售").trim(),
+    dealContext: String(ex?.dealContext || "围绕价格、起订量、认证和验货条款沟通").trim(),
+    hiddenTraps: Array.isArray(ex?.hiddenTraps)
+      ? ex.hiddenTraps.map(String).filter(Boolean).slice(0, 5)
+      : [],
+    keyQuestions: Array.isArray(ex?.keyQuestions)
+      ? ex.keyQuestions.map(String).filter(Boolean).slice(0, 5)
+      : [],
+    openingMessages:
+      Array.isArray(ex?.openingMessages) && ex.openingMessages.length > 0
+        ? ex.openingMessages.map(String).filter(Boolean).slice(0, 2)
+        : ["你好，这款常规起订量不低，你先说下需求量吧"],
+    initialTrust: clamp(ex?.initialTrust ?? 35, 10, 90),
+    initialGuard: clamp(ex?.initialGuard ?? 65, 10, 95),
+    initialConcession: clamp(ex?.initialConcession ?? 20, 5, 80),
+    initialUrgency: clamp(ex?.initialUrgency ?? 45, 10, 90),
+  };
+}
+
+export async function generateRandomScenario(params: {
+  difficulty?: string;
+  category?: string;
+  excludeTitles?: string[];
+  sellerProfile?: SellerProfile;
+}): Promise<RandomScenarioResult> {
+  if (!isGeminiConfigured()) {
+    if (config.allowDemoFallback) {
+      return demoRandomScenario(params);
+    }
+    throw new Error("GEMINI_API_KEY is missing and demo fallback is disabled");
+  }
+
+  const ai = createClient();
+  const targetDiff =
+    params.difficulty && params.difficulty !== "随机"
+      ? params.difficulty
+      : "进阶、高压或地狱级中随机选一个";
+  const seedHint = Math.random().toString(36).slice(2, 8);
+
+  const systemInstruction = `你是跨境电商供应链谈判场景设计师，需要为亚马逊卖家随机生成一局贴近真实的 B2B 微信谈判对手与背景。
+要求：
+1. 每次随机切换不同地区（深圳、东莞、佛山、宁波、义乌、厦门、泉州、杭州、中山、广州等）和不同品类（私模小家电、家居收纳、户外露营、宠物智能、灯具照明、箱包、蓝牙音频、母婴玩具等）。
+2. 设计真实冲突：如私模控价与伪稀缺名额、淡季砍 MOQ 与阶梯价、大货退货索赔、开模费归属、旺季临时涨价、认证报告抬头不符、交期逾期对赌、账期博弈等。
+3. 必须设置 2 到 3 个合理但隐蔽的 hiddenTraps（工厂不会主动说）以及 2 到 4 个 keyQuestions（买家应该追问到底的问题）。
+4. openingMessages 必须是 1 到 2 条短句，还原微信真实开场。${STYLE_GUARDRAIL}`;
+
+  const prompt = `随机种子：${seedHint}
+期望难度：${targetDiff}
+${params.category ? `偏好品类或主题：${params.category}` : ""}
+卖家背景：${formatSellerContext(params.sellerProfile)}
+${params.excludeTitles?.length ? `请避开以下已出现过的标题：${params.excludeTitles.join("、")}` : ""}
+
+请生成一局全新的供应链微信谈判场景。`;
+
+  const interaction = await ai.interactions.create({
+    model: config.fastModel,
+    store: false,
+    system_instruction: systemInstruction,
+    input: prompt,
+    response_format: {
+      type: "text",
+      mime_type: "application/json",
+      schema: SCENARIO_DRAFT_SCHEMA,
+    },
+    generation_config: {
+      max_output_tokens: 1800,
+    },
+  });
+
+  const parsed = parseJsonResponse<Partial<ExtractedScenarioInput>>(
+    interaction.output_text,
+    "generateRandomScenario"
+  );
+
+  return {
+    scenario: normalizeExtractedScenario(parsed, "随机供应链谈判"),
+    aiMode: "gemini",
+    modelUsed: config.fastModel,
+  };
+}
+
+export async function customizeScenarioChat(params: {
+  messages: BuilderChatMessage[];
+  sellerProfile?: SellerProfile;
+  forceGenerate?: boolean;
+}): Promise<CustomizeChatResult> {
+  if (!isGeminiConfigured()) {
+    if (config.allowDemoFallback) {
+      return demoCustomizeScenarioChat(params);
+    }
+    throw new Error("GEMINI_API_KEY is missing and demo fallback is disabled");
+  }
+
+  const ai = createClient();
+  const systemInstruction = `你是协助亚马逊跨境卖家定制供应链谈判练习场景的助手，通过简短对话帮用户搭出要练的工厂对手和背景。
+规则：
+1. 如果用户第一句话太笼统（没说产品、报价、起订量或想练的冲突点）且未强制生成，设置 ready=false、不输出 scenarioDraft，用 1 到 2 句自然口语追问最缺的 2 个信息并填入 missingHints。
+2. 如果用户已经提供了足够信息（或已聊到第 2 轮及以上，或要求强制生成），设置 ready=true，给出完整且贴合用户描述的 scenarioDraft（含 hiddenTraps、keyQuestions、1 到 2 条微信风格 openingMessages），并在 reply 里简洁告知已生成或已更新，欢迎用户直接开始或继续说修改要求。
+3. 后续轮次如果用户要求改难度、改价格、改起订量、加坑点或换对手性格，必须在上一版基础上保留未要求修改的细节并返回新版 scenarioDraft。${STYLE_GUARDRAIL}`;
+
+  const transcript = params.messages
+    .map((m) => `${m.role === "user" ? "用户" : "助手"}：${m.content}`)
+    .join("\n");
+
+  const prompt = `卖家身份名片：${formatSellerContext(params.sellerProfile)}
+强制直接生成：${params.forceGenerate ? "是（必须输出 ready=true 和 scenarioDraft）" : "否"}
+
+当前对话记录：
+${transcript}
+
+请回复用户并判断是否生成或更新 scenarioDraft。`;
+
+  const interaction = await ai.interactions.create({
+    model: config.fastModel,
+    store: false,
+    system_instruction: systemInstruction,
+    input: prompt,
+    response_format: {
+      type: "text",
+      mime_type: "application/json",
+      schema: CUSTOMIZE_CHAT_SCHEMA,
+    },
+    generation_config: {
+      max_output_tokens: 2000,
+    },
+  });
+
+  const parsed = parseJsonResponse<{
+    reply: string;
+    ready: boolean;
+    missingHints?: string[];
+    scenarioDraft?: Partial<ExtractedScenarioInput> | null;
+  }>(interaction.output_text, "customizeScenarioChat");
+
+  const hasDraft = Boolean(parsed.scenarioDraft && (parsed.ready || params.forceGenerate));
+
+  return {
+    reply: String(parsed.reply || (hasDraft ? "已经按你说的搭好了，看看下面预览。" : "再说说你想谈什么产品和对方卡你的点？")),
+    ready: hasDraft,
+    missingHints: Array.isArray(parsed.missingHints)
+      ? parsed.missingHints.map(String).slice(0, 3)
+      : [],
+    scenarioDraft: hasDraft ? normalizeExtractedScenario(parsed.scenarioDraft, "定制供应链谈判") : null,
     aiMode: "gemini",
     modelUsed: config.fastModel,
   };

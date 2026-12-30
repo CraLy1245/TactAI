@@ -7,12 +7,11 @@
 ## 功能模块
 
 1. **实战大厅**
-   - 顶部支持导入 1 到 5 张微信聊天截图，分析对方真实意图、风险点和跳过的问题，生成可直接复制发送的回复，并可还原对手进聊天室继续练。
-   - 内置 3 个难度分级的预置场景（写入 Prisma seed）：
-     - 地狱级：深圳私模厂强硬销售（1000 起订、95 元不含税、限价 $45.99、声称最后一个名额实已供 4 家、防抄板、回避美国专利和华氏度切换）。
-     - 进阶：1688 源头厂砍价砍 MOQ（淡季压价 12%，谈 300 台试单加第三方验货合格后付尾款）。
-     - 高压：大货 12% 退货率质量索赔（追责沟通、争取免费补货或下批货款抵扣）。
-   - 支持右上角 `+` 手动新建自定义谈判场景。
+   - 不再内置固定预置场景，改为三种更贴近实战的开局方式：
+     - **随机场景**：按难度（随机、进阶、高压、地狱级）一键生成不同工厂地区、品类和谈判矛盾，支持换一个或直接开练。
+     - **对话定制场景**：像聊天一样描述产品、报价、起订量和对方卡你的点，AI 会在信息不够时追问补充，生成预览卡片后可继续发消息微调难度或条款，确认后再创建开练。
+     - **导入微信截图**：选择 1 到 5 张微信聊天截图，分析对方真实意图、风险点和跳过的问题，生成可直接复制发送的回复，并可还原对手进聊天室继续练。
+   - 下方 **我的场景** 仅展示你自己生成、定制或还原保存的场景，支持按来源筛选和删除。
 
 2. **模拟聊天室（仿微信深色界面）**
    - 全屏聊天界面（隐藏底部 Tab 栏），支持切换训练模式与盲测模式。
@@ -45,7 +44,7 @@ TactAI/
 ├── AGENTS.md                 # AI 协作规则入口
 ├── apps/
 │   ├── api/
-│   │   ├── prisma/           # schema.prisma 与 seed.ts
+│   │   ├── prisma/           # schema.prisma 与 seed.ts（仅预置 5 条基础话术，无预置场景）
 │   │   ├── src/
 │   │   │   ├── routes/       # health / scenarios / sessions / coach / playbook
 │   │   │   ├── services/     # geminiService.ts 与 demoEngine.ts
@@ -61,7 +60,7 @@ TactAI/
 │       │   ├── chat/[id].tsx
 │       │   ├── report/[sessionId].tsx
 │       │   ├── screenshot-import.tsx
-│       │   └── scenario-create.tsx
+│       │   └── scenario-builder.tsx
 │       └── src/
 │           ├── api/client.ts
 │           ├── components/   # RadarChart / ScoreTrendChart / MetricBar / CoachSheet / DodgeAlertBanner / ConfirmModal
@@ -86,7 +85,7 @@ npm run install:all
 npm run db:setup
 ```
 
-`db:setup` 会依次执行 `prisma db push`、`prisma generate` 和 `seed.ts`（写入 3 个预置场景和 5 条预置话术）。
+`db:setup` 会依次执行 `prisma db push`、`prisma generate` 和 `seed.ts`（清除旧预置场景，只写入 5 条基础话术）。
 
 ### 2. 配置环境变量
 
@@ -138,7 +137,7 @@ npm run typecheck
 # 仅构建后端 TypeScript
 npm run build:api
 
-# 重新同步数据库并写入预置数据（保留自定义记录）
+# 重新同步数据库并刷新基础话术
 npm run db:setup
 ```
 
@@ -147,7 +146,9 @@ npm run db:setup
 完整请求与响应字段见 [`ARCHITECTURE.md`](ARCHITECTURE.md#4-http-api-contract-httphost3001)。
 
 - `GET /api/health` — 服务、SQLite、密钥与模型状态
-- `GET /api/scenarios`、`POST /api/scenarios` — 场景列表与新建
+- `GET /api/scenarios`、`POST /api/scenarios`、`DELETE /api/scenarios/:id` — 我的场景列表、保存与删除
+- `POST /api/scenarios/random` — 按难度随机生成一局全新谈判场景（支持避开历史标题）
+- `POST /api/scenarios/customize-chat` — 多轮对话定制场景（信息不足时追问，够用或强制生成时输出草案并支持继续微调）
 - `POST /api/scenarios/from-screenshots` — 上传 1 到 5 张 base64 微信截图进行解析，可选自动生成可对练场景
 - `POST /api/sessions`、`GET /api/sessions`、`GET /api/sessions/:id`、`PATCH /api/sessions/:id` — 会话创建、查询与训练/盲测模式切换
 - `POST /api/sessions/:id/message` — 发送消息，返回拆分回复、对方想法、状态变化、漏题预警和阶段状态

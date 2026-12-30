@@ -39,9 +39,9 @@ export default function RootLayout() {
             }}
           />
           <Stack.Screen
-            name="scenario-create"
+            name="scenario-builder"
             options={{
-              title: "新建自定义副本",
+              title: "对话定制场景",
               headerBackTitle: "大厅",
             }}
           />

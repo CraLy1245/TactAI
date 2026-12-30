@@ -64,7 +64,7 @@ export default function ChatsListScreen() {
           <MessageSquarePlus size={40} color={theme.colors.textTertiary} />
           <Text style={styles.emptyTitle}>暂无模拟谈判会话</Text>
           <Text style={styles.emptyDesc}>
-            到实战大厅选择一个工厂场景，或导入微信截图开始练习。
+            到实战大厅随机生成一局、对话定制场景，或导入微信截图开始练习。
           </Text>
           <Pressable
             style={styles.goBtn}

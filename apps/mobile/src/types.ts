@@ -168,31 +168,54 @@ export interface ScreenshotSuggestion {
   tag: string;
 }
 
+export interface ScenarioDraft {
+  title: string;
+  difficulty: string;
+  category: string;
+  description: string;
+  opponentName: string;
+  opponentRole: string;
+  opponentCompany: string;
+  opponentAvatar: string;
+  persona: string;
+  dealContext: string;
+  hiddenTraps: string[];
+  keyQuestions: string[];
+  openingMessages: string[];
+  initialTrust: number;
+  initialGuard: number;
+  initialConcession: number;
+  initialUrgency: number;
+}
+
 export interface ScreenshotAnalysisResult {
   situationSummary: string;
   opponentIntent: string;
   detectedStage: string;
   riskFlags: string[];
   suggestedReplies: ScreenshotSuggestion[];
-  extractedScenario: {
-    title: string;
-    difficulty: string;
-    category: string;
-    description: string;
-    opponentName: string;
-    opponentRole: string;
-    opponentCompany: string;
-    opponentAvatar: string;
-    persona: string;
-    dealContext: string;
-    hiddenTraps: string[];
-    keyQuestions: string[];
-    openingMessages: string[];
-    initialTrust: number;
-    initialGuard: number;
-    initialConcession: number;
-    initialUrgency: number;
-  };
+  extractedScenario: ScenarioDraft;
+  aiMode: "gemini" | "demo";
+  modelUsed: string;
+}
+
+export interface BuilderChatMessage {
+  role: "user" | "assistant";
+  content: string;
+}
+
+export interface RandomScenarioResult {
+  draft: ScenarioDraft;
+  scenario: Scenario | null;
+  aiMode: "gemini" | "demo";
+  modelUsed: string;
+}
+
+export interface CustomizeChatResult {
+  reply: string;
+  ready: boolean;
+  missingHints: string[];
+  scenarioDraft: ScenarioDraft | null;
   aiMode: "gemini" | "demo";
   modelUsed: string;
 }
