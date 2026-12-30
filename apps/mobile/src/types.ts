@@ -1,5 +1,87 @@
 export type SessionMode = "training" | "blind";
 export type SessionStatus = "active" | "completed";
+export type StageStatus =
+  | "opening"
+  | "probing"
+  | "bargaining"
+  | "closing"
+  | "stalled"
+  | "collapsed";
+
+export type NetworkProxyMode = "auto" | "custom" | "direct";
+export type NetworkProxyProtocol = "http" | "socks";
+
+export interface NetworkProxySettings {
+  mode: NetworkProxyMode;
+  host: string;
+  port: number;
+  protocol: NetworkProxyProtocol;
+}
+
+export interface NetworkDiagnosticStep {
+  channel: string;
+  ok: boolean;
+  portOpen?: boolean;
+  status?: number;
+  elapsedMs: number;
+  geoBlocked?: boolean;
+  detail: string;
+}
+
+export interface NetworkRecommendedProxy {
+  host: string;
+  port: number;
+  protocol: NetworkProxyProtocol;
+  label: string;
+}
+
+export interface NetworkDiagnosticReport {
+  targetUrl: string;
+  nativeBridgeAvailable: boolean;
+  recommendedProxy?: NetworkRecommendedProxy;
+  geoBlocked: boolean;
+  summary: string;
+  steps: NetworkDiagnosticStep[];
+}
+
+export interface AIConfig {
+  apiKey: string;
+  baseUrl: string;
+  fastModel: string;
+  reasoningModel: string;
+  allowDemoFallback: boolean;
+}
+
+export const DEFAULT_AI_CONFIG: AIConfig = {
+  apiKey: "",
+  baseUrl: "https://generativelanguage.googleapis.com",
+  fastModel: "gemini-helium",
+  reasoningModel: "gemini-4-neon",
+  allowDemoFallback: true,
+};
+
+export const DEFAULT_NETWORK_PROXY: NetworkProxySettings = {
+  mode: "auto",
+  host: "127.0.0.1",
+  port: 3066,
+  protocol: "http",
+};
+
+export interface ProxyPresetOption {
+  label: string;
+  host: string;
+  port: number;
+  protocol: NetworkProxyProtocol;
+}
+
+export const PROXY_PRESET_OPTIONS: ProxyPresetOption[] = [
+  { label: "Karing 全局 3066", host: "127.0.0.1", port: 3066, protocol: "http" },
+  { label: "Karing 规则 3067", host: "127.0.0.1", port: 3067, protocol: "http" },
+  { label: "Clash 7890", host: "127.0.0.1", port: 7890, protocol: "http" },
+  { label: "v2rayNG 10809", host: "127.0.0.1", port: 10809, protocol: "http" },
+  { label: "v2rayNG SOCKS 10808", host: "127.0.0.1", port: 10808, protocol: "socks" },
+  { label: "NekoBox 2080", host: "127.0.0.1", port: 2080, protocol: "http" },
+];
 
 export interface SellerProfile {
   name: string;
@@ -231,17 +313,21 @@ export interface PlaybookItem {
   updatedAt: string;
 }
 
-export interface HealthResponse {
-  ok: boolean;
-  service: string;
-  timestamp: string;
-  dbOk: boolean;
-  scenarioCount: number;
-  geminiConfigured: boolean;
-  aiMode: "gemini" | "demo";
-  demoFallbackEnabled: boolean;
-  models: {
-    fast: string;
-    reasoning: string;
-  };
+export interface LocalStorageCounts {
+  scenarios: number;
+  sessions: number;
+  reports: number;
+  playbook: number;
+}
+
+export function clamp(val: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, val));
+}
+
+export function computeGrade(score: number): "S" | "A" | "B" | "C" | "D" {
+  if (score >= 90) return "S";
+  if (score >= 80) return "A";
+  if (score >= 70) return "B";
+  if (score >= 60) return "C";
+  return "D";
 }

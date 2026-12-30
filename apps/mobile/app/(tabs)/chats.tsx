@@ -11,20 +11,18 @@ import {
   View,
 } from "react-native";
 import { api } from "../../src/api/client";
-import { useAppSettings } from "../../src/context/AppSettingsContext";
 import { getStageLabel, theme } from "../../src/theme";
 import type { SessionSummary } from "../../src/types";
 import { formatShortTime } from "../../src/utils/native";
 
 export default function ChatsListScreen() {
-  const { apiBaseUrl } = useAppSettings();
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
   const loadSessions = useCallback(async () => {
     try {
-      const data = await api.getSessions(apiBaseUrl);
+      const data = await api.getSessions();
       setSessions(data.sessions);
     } catch {
       // silent refresh fallback
@@ -32,7 +30,7 @@ export default function ChatsListScreen() {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [apiBaseUrl]);
+  }, []);
 
   useFocusEffect(
     useCallback(() => {

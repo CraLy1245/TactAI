@@ -34,7 +34,7 @@ const SAMPLE_PNG_BASE64 =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 
 export default function ScreenshotImportScreen() {
-  const { apiBaseUrl, sellerProfile, showToast } = useAppSettings();
+  const { sellerProfile, showToast } = useAppSettings();
   const [images, setImages] = useState<PickedScreenshot[]>([]);
   const [note, setNote] = useState("");
   const [analyzing, setAnalyzing] = useState(false);
@@ -69,12 +69,12 @@ export default function ScreenshotImportScreen() {
 
   const handleAnalyze = async () => {
     if (images.length === 0) {
-      showToast("请先从相册选择 1~5 张微信截图", "warning");
+      showToast("请先从相册选择 1 到 5 张微信截图", "warning");
       return;
     }
     setAnalyzing(true);
     try {
-      const res = await api.analyzeScreenshots(apiBaseUrl, {
+      const res = await api.analyzeScreenshots({
         images: images.map((i) => ({ base64: i.base64, mimeType: i.mimeType })),
         note: note.trim(),
         sellerProfile,
@@ -83,9 +83,9 @@ export default function ScreenshotImportScreen() {
       setAnalysis(res.analysis);
       setClonedScenario(res.scenario);
       triggerHaptic("success");
-      showToast("截图局势解析完成！");
+      showToast("截图局势分析完成");
     } catch (err) {
-      showToast(err instanceof Error ? err.message : "解析失败", "error");
+      showToast(err instanceof Error ? err.message : "分析失败", "error");
     } finally {
       setAnalyzing(false);
     }
@@ -98,14 +98,14 @@ export default function ScreenshotImportScreen() {
       let targetScenario = clonedScenario;
       if (!targetScenario) {
         const ex = analysis.extractedScenario;
-        const created = await api.createScenario(apiBaseUrl, {
+        const created = await api.createScenario({
           ...ex,
           source: "screenshot",
         });
         targetScenario = created.scenario;
         setClonedScenario(targetScenario);
       }
-      const { session } = await api.createSession(apiBaseUrl, {
+      const { session } = await api.createSession({
         scenarioId: targetScenario.id,
         mode: "training",
         sellerProfile,
@@ -228,7 +228,7 @@ export default function ScreenshotImportScreen() {
                 <Pressable
                   style={styles.favBtn}
                   onPress={async () => {
-                    await api.createPlaybookItem(apiBaseUrl, {
+                    await api.createPlaybookItem({
                       tag: reply.tag || "拉回追问",
                       title: `截图建议 - ${reply.style}`,
                       content: reply.text,

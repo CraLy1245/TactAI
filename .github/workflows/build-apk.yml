@@ -192,7 +192,7 @@ jobs:
           - 签名方式：${SIGNING_LABEL}
           - SHA256：\`${SHA256}\`
 
-          安装后请进入底部 话术设置，切换到 名片与设置，将 API_BASE_URL 改为你的后端服务地址（例如局域网 \`http://192.168.1.8:3001\` 或公网域名）。
+          安装后可直接在手机本地离线演示全部功能，无需部署外部后端。如需接入在线 Gemini 模型，请进入底部 话术设置，切换到 名片与设置，填写你的 Gemini API Key，并可点击 一键网络诊断 自动探测本机代理端口（Karing、Clash、v2rayNG、NekoBox）。
           EOF
 
           sed -i 's/^          //' /tmp/release-notes.md

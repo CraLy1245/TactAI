@@ -12,20 +12,18 @@ import {
 } from "react-native";
 import { api } from "../../src/api/client";
 import { ScoreTrendChart } from "../../src/components/ScoreTrendChart";
-import { useAppSettings } from "../../src/context/AppSettingsContext";
 import { theme } from "../../src/theme";
 import type { SessionSummary } from "../../src/types";
 import { formatShortTime } from "../../src/utils/native";
 
 export default function ReportsScreen() {
-  const { apiBaseUrl } = useAppSettings();
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
   const loadReports = useCallback(async () => {
     try {
-      const data = await api.getSessions(apiBaseUrl, "completed");
+      const data = await api.getSessions("completed");
       setSessions(data.sessions.filter((s) => Boolean(s.review)));
     } catch {
       // ignore
@@ -33,7 +31,7 @@ export default function ReportsScreen() {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [apiBaseUrl]);
+  }, []);
 
   useFocusEffect(
     useCallback(() => {

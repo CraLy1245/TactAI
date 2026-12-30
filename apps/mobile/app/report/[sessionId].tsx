@@ -25,7 +25,7 @@ import { copyText, triggerHaptic } from "../../src/utils/native";
 
 export default function ReportDetailScreen() {
   const { sessionId } = useLocalSearchParams<{ sessionId: string }>();
-  const { apiBaseUrl, sellerProfile, showToast } = useAppSettings();
+  const { sellerProfile, showToast } = useAppSettings();
   const [session, setSession] = useState<SessionDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [savingKey, setSavingKey] = useState<string | null>(null);
@@ -36,9 +36,9 @@ export default function ReportDetailScreen() {
     (async () => {
       if (!sessionId) return;
       try {
-        const data = await api.getSession(apiBaseUrl, sessionId);
+        const data = await api.getSession(sessionId);
         if (!data.session.review) {
-          const rev = await api.generateReview(apiBaseUrl, sessionId);
+          const rev = await api.generateReview(sessionId);
           setSession({ ...data.session, review: rev.review });
         } else {
           setSession(data.session);
@@ -49,13 +49,13 @@ export default function ReportDetailScreen() {
         setLoading(false);
       }
     })();
-  }, [apiBaseUrl, sessionId, showToast]);
+  }, [sessionId, showToast]);
 
   const handleSaveToPlaybook = async (moment: ReviewMoment, key: string) => {
     if (savedKeys[key] || savingKey) return;
     setSavingKey(key);
     try {
-      await api.createPlaybookItem(apiBaseUrl, {
+      await api.createPlaybookItem({
         tag: moment.suggestedTag || "拉回追问",
         title: `复盘参考 - ${moment.suggestedTag || "实战话术"}`,
         content: moment.expertRewrite,
@@ -76,7 +76,7 @@ export default function ReportDetailScreen() {
     if (!session || restarting) return;
     setRestarting(true);
     try {
-      const { session: next } = await api.createSession(apiBaseUrl, {
+      const { session: next } = await api.createSession({
         scenarioId: session.scenarioId,
         mode: "blind",
         sellerProfile,

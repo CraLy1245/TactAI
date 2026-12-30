@@ -1,5 +1,4 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import Constants from "expo-constants";
 import React, {
   createContext,
   useCallback,
@@ -9,27 +8,25 @@ import React, {
   useState,
 } from "react";
 import { Platform, StyleSheet, Text, View } from "react-native";
+import { sanitizeAIConfig, setActiveAIConfig } from "../engine/aiEngine";
+import {
+  sanitizeNetworkProxy,
+  setActiveNetworkProxy,
+} from "../engine/nativeHttp";
 import { theme } from "../theme";
-import type { SellerProfile } from "../types";
+import {
+  DEFAULT_AI_CONFIG,
+  DEFAULT_NETWORK_PROXY,
+  type AIConfig,
+  type NetworkProxySettings,
+  type SellerProfile,
+} from "../types";
 
 const STORAGE_KEYS = {
-  apiBaseUrl: "@dealforge/api_base_url",
+  aiConfig: "@dealforge/ai_config",
+  networkProxy: "@dealforge/network_proxy",
   sellerProfile: "@dealforge/seller_profile",
 };
-
-function getDefaultApiBaseUrl(): string {
-  if (Platform.OS === "web") {
-    return "http://localhost:3001";
-  }
-  const hostUri = Constants.expoConfig?.hostUri;
-  if (hostUri) {
-    const host = hostUri.split(":")[0];
-    if (host && host !== "localhost" && host !== "127.0.0.1") {
-      return `http://${host}:3001`;
-    }
-  }
-  return "http://localhost:3001";
-}
 
 export const DEFAULT_SELLER_PROFILE: SellerProfile = {
   name: "林总",
@@ -45,10 +42,12 @@ interface ToastState {
 }
 
 interface AppSettingsValue {
-  apiBaseUrl: string;
+  aiConfig: AIConfig;
+  networkProxy: NetworkProxySettings;
   sellerProfile: SellerProfile;
   loaded: boolean;
-  setApiBaseUrl: (url: string) => Promise<void>;
+  setAIConfig: (cfg: AIConfig) => Promise<void>;
+  setNetworkProxy: (proxy: NetworkProxySettings) => Promise<void>;
   setSellerProfile: (profile: SellerProfile) => Promise<void>;
   showToast: (message: string, tone?: ToastState["tone"]) => void;
 }
@@ -60,8 +59,9 @@ export function AppSettingsProvider({
 }: {
   children: React.ReactNode;
 }) {
-  const [apiBaseUrl, setApiBaseUrlState] = useState<string>(
-    getDefaultApiBaseUrl()
+  const [aiConfig, setAIConfigState] = useState<AIConfig>(DEFAULT_AI_CONFIG);
+  const [networkProxy, setNetworkProxyState] = useState<NetworkProxySettings>(
+    DEFAULT_NETWORK_PROXY
   );
   const [sellerProfile, setSellerProfileState] = useState<SellerProfile>(
     DEFAULT_SELLER_PROFILE
@@ -73,30 +73,58 @@ export function AppSettingsProvider({
   useEffect(() => {
     (async () => {
       try {
-        const [savedUrl, savedProfile] = await Promise.all([
-          AsyncStorage.getItem(STORAGE_KEYS.apiBaseUrl),
+        const [savedAi, savedProxy, savedProfile] = await Promise.all([
+          AsyncStorage.getItem(STORAGE_KEYS.aiConfig),
+          AsyncStorage.getItem(STORAGE_KEYS.networkProxy),
           AsyncStorage.getItem(STORAGE_KEYS.sellerProfile),
         ]);
-        if (savedUrl && savedUrl.trim()) {
-          setApiBaseUrlState(savedUrl.trim().replace(/\/+$/, ""));
+        if (savedAi) {
+          const parsed = sanitizeAIConfig(JSON.parse(savedAi));
+          setAIConfigState(parsed);
+          setActiveAIConfig(parsed);
+        } else {
+          setActiveAIConfig(DEFAULT_AI_CONFIG);
+        }
+        if (savedProxy) {
+          const parsed = sanitizeNetworkProxy(JSON.parse(savedProxy));
+          setNetworkProxyState(parsed);
+          setActiveNetworkProxy(parsed);
+        } else {
+          setActiveNetworkProxy(DEFAULT_NETWORK_PROXY);
         }
         if (savedProfile) {
           const parsed = JSON.parse(savedProfile) as Partial<SellerProfile>;
           setSellerProfileState({ ...DEFAULT_SELLER_PROFILE, ...parsed });
         }
       } catch {
-        // Use defaults if storage is unavailable
+        setActiveAIConfig(DEFAULT_AI_CONFIG);
+        setActiveNetworkProxy(DEFAULT_NETWORK_PROXY);
       } finally {
         setLoaded(true);
       }
     })();
   }, []);
 
-  const setApiBaseUrl = useCallback(async (url: string) => {
-    const cleaned = url.trim().replace(/\/+$/, "") || getDefaultApiBaseUrl();
-    setApiBaseUrlState(cleaned);
+  const setAIConfig = useCallback(async (cfg: AIConfig) => {
+    const clean = sanitizeAIConfig(cfg);
+    setAIConfigState(clean);
+    setActiveAIConfig(clean);
     try {
-      await AsyncStorage.setItem(STORAGE_KEYS.apiBaseUrl, cleaned);
+      await AsyncStorage.setItem(STORAGE_KEYS.aiConfig, JSON.stringify(clean));
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const setNetworkProxy = useCallback(async (proxy: NetworkProxySettings) => {
+    const clean = sanitizeNetworkProxy(proxy);
+    setNetworkProxyState(clean);
+    setActiveNetworkProxy(clean);
+    try {
+      await AsyncStorage.setItem(
+        STORAGE_KEYS.networkProxy,
+        JSON.stringify(clean)
+      );
     } catch {
       // ignore
     }
@@ -145,10 +173,12 @@ export function AppSettingsProvider({
   return (
     <AppSettingsContext.Provider
       value={{
-        apiBaseUrl,
+        aiConfig,
+        networkProxy,
         sellerProfile,
         loaded,
-        setApiBaseUrl,
+        setAIConfig,
+        setNetworkProxy,
         setSellerProfile,
         showToast,
       }}

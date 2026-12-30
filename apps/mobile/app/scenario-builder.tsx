@@ -33,7 +33,7 @@ const INITIAL_GREETING: BuilderChatMessage = {
 
 export default function ScenarioBuilderScreen() {
   const insets = useSafeAreaInsets();
-  const { apiBaseUrl, sellerProfile, showToast } = useAppSettings();
+  const { sellerProfile, showToast } = useAppSettings();
   const scrollRef = useRef<any>(null);
 
   const [messages, setMessages] = useState<BuilderChatMessage[]>([
@@ -61,7 +61,7 @@ export default function ScenarioBuilderScreen() {
   ) => {
     setSending(true);
     try {
-      const { result } = await api.customizeScenarioChat(apiBaseUrl, {
+      const { result } = await api.customizeScenarioChat({
         messages: nextMessages,
         sellerProfile,
         forceGenerate,
@@ -102,7 +102,7 @@ export default function ScenarioBuilderScreen() {
     if (!draft || starting) return;
     setStarting(true);
     try {
-      const { scenario } = await api.createScenario(apiBaseUrl, {
+      const { scenario } = await api.createScenario({
         title: draft.title,
         difficulty: draft.difficulty,
         category: draft.category,
@@ -121,7 +121,7 @@ export default function ScenarioBuilderScreen() {
         initialUrgency: draft.initialUrgency,
         source: "chat_custom",
       });
-      const { session } = await api.createSession(apiBaseUrl, {
+      const { session } = await api.createSession({
         scenarioId: scenario.id,
         mode: "training",
         sellerProfile,

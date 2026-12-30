@@ -40,7 +40,7 @@ import { copyText, triggerHaptic } from "../../src/utils/native";
 export default function ChatArenaScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const insets = useSafeAreaInsets();
-  const { apiBaseUrl, sellerProfile, showToast } = useAppSettings();
+  const { sellerProfile, showToast } = useAppSettings();
   const scrollRef = useRef<any>(null);
 
   const [session, setSession] = useState<SessionDetail | null>(null);
@@ -70,7 +70,7 @@ export default function ChatArenaScreen() {
   const loadSession = useCallback(async () => {
     if (!id) return;
     try {
-      const data = await api.getSession(apiBaseUrl, id);
+      const data = await api.getSession(id);
       setSession(data.session);
       setMessages(data.session.messages);
       setMetrics(data.session.metrics);
@@ -82,7 +82,7 @@ export default function ChatArenaScreen() {
     } finally {
       setLoading(false);
     }
-  }, [apiBaseUrl, id, showToast]);
+  }, [id, showToast]);
 
   useEffect(() => {
     loadSession();
@@ -101,7 +101,7 @@ export default function ChatArenaScreen() {
     setMode(next);
     setExpandedOsIds({});
     try {
-      await api.updateSessionMode(apiBaseUrl, session.id, next);
+      await api.updateSessionMode(session.id, next);
       showToast(
         next === "training" ? "已切回训练模式（可偷看内心 OS）" : "已开启盲测模式（隐藏数值与内心 OS）",
         "info"
@@ -139,7 +139,7 @@ export default function ChatArenaScreen() {
     setMessages((prev) => [...prev, optimisticUser]);
 
     try {
-      const res = await api.sendMessage(apiBaseUrl, session.id, {
+      const res = await api.sendMessage(session.id, {
         content: text,
         sellerProfile,
       });
@@ -190,7 +190,7 @@ export default function ChatArenaScreen() {
     setCoachResult(null);
 
     try {
-      const { result } = await api.draftCheck(apiBaseUrl, {
+      const { result } = await api.draftCheck({
         draft,
         sessionId: session?.id,
         sellerProfile,
@@ -207,7 +207,7 @@ export default function ChatArenaScreen() {
     if (!session || reviewing) return;
     setReviewing(true);
     try {
-      await api.generateReview(apiBaseUrl, session.id);
+      await api.generateReview(session.id);
       triggerHaptic("success");
       router.push(`/report/${session.id}`);
     } catch (err) {

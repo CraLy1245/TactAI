@@ -45,7 +45,7 @@ function getSourceLabel(source: string): string {
 
 export default function ScenariosScreen() {
   const navigation = useNavigation();
-  const { apiBaseUrl, sellerProfile, showToast } = useAppSettings();
+  const { sellerProfile, showToast } = useAppSettings();
 
   const [scenarios, setScenarios] = useState<Scenario[]>([]);
   const [sourceFilter, setSourceFilter] = useState("全部");
@@ -81,15 +81,15 @@ export default function ScenariosScreen() {
   const loadScenarios = useCallback(async () => {
     try {
       setError(null);
-      const data = await api.getScenarios(apiBaseUrl);
+      const data = await api.getScenarios();
       setScenarios(data.scenarios);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "无法连接后端服务");
+      setError(err instanceof Error ? err.message : "读取本地场景失败");
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [apiBaseUrl]);
+  }, []);
 
   useFocusEffect(
     useCallback(() => {
@@ -101,7 +101,7 @@ export default function ScenariosScreen() {
     if (rolling) return;
     setRolling(true);
     try {
-      const res = await api.generateRandomScenario(apiBaseUrl, {
+      const res = await api.generateRandomScenario({
         difficulty: randomDiff,
         excludeTitles: rolledHistory.slice(-12),
         sellerProfile,
@@ -123,7 +123,7 @@ export default function ScenariosScreen() {
     if (!rolledDraft || startingRolled) return;
     setStartingRolled(true);
     try {
-      const { scenario } = await api.createScenario(apiBaseUrl, {
+      const { scenario } = await api.createScenario({
         title: rolledDraft.title,
         difficulty: rolledDraft.difficulty,
         category: rolledDraft.category,
@@ -142,7 +142,7 @@ export default function ScenariosScreen() {
         initialUrgency: rolledDraft.initialUrgency,
         source: "random",
       });
-      const { session } = await api.createSession(apiBaseUrl, {
+      const { session } = await api.createSession({
         scenarioId: scenario.id,
         mode: "training",
         sellerProfile,
@@ -158,7 +158,7 @@ export default function ScenariosScreen() {
   const handleStartSaved = async (scenario: Scenario) => {
     setStartingId(scenario.id);
     try {
-      const { session } = await api.createSession(apiBaseUrl, {
+      const { session } = await api.createSession({
         scenarioId: scenario.id,
         mode: "training",
         sellerProfile,
@@ -177,7 +177,7 @@ export default function ScenariosScreen() {
   const handleConfirmDelete = async () => {
     if (!deleteTarget) return;
     try {
-      await api.deleteScenario(apiBaseUrl, deleteTarget.id);
+      await api.deleteScenario(deleteTarget.id);
       setDeleteTarget(null);
       showToast("已删除场景");
       await loadScenarios();
@@ -402,12 +402,12 @@ export default function ScenariosScreen() {
       ) : error ? (
         <View style={styles.errorCard}>
           <ShieldAlert size={20} color={theme.colors.danger} />
-          <Text style={styles.errorTitle}>后端连接失败</Text>
+          <Text style={styles.errorTitle}>读取本地场景失败</Text>
           <Text style={styles.errorDesc}>
-            当前地址：{apiBaseUrl}（{error}）。请确认后端已启动，或到话术设置里修改 API 地址。
+            {error}。请点击重试。
           </Text>
           <Pressable style={styles.retryBtn} onPress={loadScenarios}>
-            <Text style={styles.retryText}>重新连接</Text>
+            <Text style={styles.retryText}>重试</Text>
           </Pressable>
         </View>
       ) : visibleScenarios.length === 0 ? (
