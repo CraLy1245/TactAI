@@ -155,3 +155,18 @@ npm run db:setup
 - `POST /api/coach/draft-check` — 发前检查与 2 版改写
 - `POST /api/sessions/:id/review` — 生成 6 维复盘报告并落库
 - `GET /api/playbook`、`POST /api/playbook`、`PUT /api/playbook/:id`、`DELETE /api/playbook/:id` — 话术库增删改查
+
+## 自动生成 APK 与 GitHub Release
+
+仓库已配置 [`.github/workflows/build-apk.yml`](.github/workflows/build-apk.yml)，采用 Expo CNG（不在仓库中提交 `android/` 目录，构建时由 `expo prebuild` 和 [`apps/mobile/scripts/configure-android-release.mjs`](apps/mobile/scripts/configure-android-release.mjs) 自动生成并配置）：
+
+- **自动触发**：推送到 `main`（改动 `apps/mobile/**` 或工作流文件），或推送 `v*` 标签（如 `v1.0.1`）。
+- **手动触发**：在 GitHub Actions 页面运行 `Build Android APK & Release`，可选 ABI 架构（默认 `arm64-v8a`，可选 `arm64-v8a,armeabi-v7a`）、是否发布 Release 以及是否覆盖同版本附件。
+- **版本号规则**：推送 `vX.Y.Z` 标签时以标签为准；否则读取 `apps/mobile/app.json` 中的 `expo.version`（需为 `MAJOR.MINOR.PATCH` 格式），自动换算 `versionCode = MAJOR * 10000 + MINOR * 100 + PATCH`。如果对应标签的 Release 已存在且未勾选覆盖，会跳过重复发布；升版本号或推新标签即可生成新 Release。
+- **产物**：每个 Release 会同时附上 `DealForge-Mobile-v<version>.apk` 与 `.sha256` 校验文件。
+- **局域网访问**：配置脚本会自动为 `AndroidManifest.xml` 打开 `usesCleartextTraffic="true"`，方便安装包连接局域网 `http://<电脑IP>:3001` 后端。
+- **正式签名（可选）**：未配置 Secret 时默认使用 Expo 的调试签名打包，可直接安装与同签名覆盖更新；如需使用正式发布密钥，请在 GitHub 仓库 Settings -> Secrets and variables -> Actions 中配置以下 4 项：
+  - `ANDROID_KEYSTORE_BASE64`（`.jks` / `.keystore` 的 base64 字符串）
+  - `ANDROID_KEYSTORE_PASSWORD`
+  - `ANDROID_KEY_ALIAS`
+  - `ANDROID_KEY_PASSWORD`

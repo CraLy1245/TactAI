@@ -8,12 +8,15 @@
     "scheme": "dealforge",
     "userInterfaceStyle": "dark",
     "ios": {
+      "bundleIdentifier": "com.dealforge.mobile",
       "supportsTablet": true,
       "infoPlist": {
-        "NSPhotoLibraryUsageDescription": "用于从相册导入真实微信聊天截图，由 AI 军师分析谈判局势并生成演练副本。"
+        "NSPhotoLibraryUsageDescription": "用于从相册导入微信聊天截图，分析谈判局势并生成练习场景。"
       }
     },
     "android": {
+      "package": "com.dealforge.mobile",
+      "versionCode": 10000,
       "adaptiveIcon": {
         "backgroundColor": "#111111",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
@@ -43,7 +46,7 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "允许 DealForge 访问相册以选择 1~5 张微信聊天截图进行 AI 谈判局势分析。"
+          "photosPermission": "允许 DealForge 访问相册以选择 1 到 5 张微信聊天截图进行谈判分析。"
         }
       ]
     ],

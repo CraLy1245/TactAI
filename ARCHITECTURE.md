@@ -160,3 +160,14 @@ Key implementation details:
 - **Typecheck both apps**: `npm run typecheck` (must exit 0).
 - **Start backend**: `npm run dev:api` (`http://0.0.0.0:3001/api/health`).
 - **Start mobile (Expo Go / Web)**: `npm run dev:mobile` / `npm run dev:web` (`http://localhost:8081`).
+
+## 8. Android APK Build & GitHub Release Pipeline
+
+- Workflow: `.github/workflows/build-apk.yml` (`contents: write`, Node 22, Temurin Java 21, Gradle 9.4.1 via `setup-gradle@v4`).
+- CNG patch script: `apps/mobile/scripts/configure-android-release.mjs` (runs immediately after `CI=1 npx expo prebuild --platform android --clean --no-install`).
+  - Sets `android:usesCleartextTraffic="true"` for LAN `http://<ip>:3001` backend access.
+  - Sets `reactNativeArchitectures` (default `arm64-v8a`) and `-Xmx4096m -XX:MaxMetaspaceSize=1024m`.
+  - Injects SemVer `versionCode`/`versionName` (`MAJOR * 10000 + MINOR * 100 + PATCH`).
+  - Dual signing: uses `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` when all 4 secrets exist; otherwise keeps Expo's deterministic debug keystore so builds succeed immediately.
+- Outputs: `DealForge-Mobile-v<version>.apk` and `.sha256` uploaded as Actions artifacts and attached to GitHub Release `v<version>`.
+- Never commit `apps/mobile/android/` or `*.jks`.

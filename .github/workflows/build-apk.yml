@@ -1,0 +1,207 @@
+name: Build Android APK & Release
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "apps/mobile/**"
+      - ".github/workflows/build-apk.yml"
+  tags:
+    - "v*"
+  workflow_dispatch:
+    inputs:
+      architectures:
+        description: "Android ABI 架构"
+        type: choice
+        default: "arm64-v8a"
+        options:
+          - "arm64-v8a"
+          - "arm64-v8a,armeabi-v7a"
+      publish_release:
+        description: "构建完成后发布 GitHub Release"
+        type: boolean
+        default: true
+      overwrite_release:
+        description: "若同版本 Release 已存在，覆盖附件"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: apps/mobile/package-lock.json
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "21"
+
+      - name: Setup Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Resolve version and build config
+        id: meta
+        env:
+          INPUT_ARCH: ${{ inputs.architectures }}
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            VERSION=$(node -p "require('./apps/mobile/app.json').expo.version")
+          fi
+
+          if [[ ! "$VERSION" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+            echo "::error::Version '$VERSION' must follow MAJOR.MINOR.PATCH SemVer"
+            exit 1
+          fi
+
+          MAJOR="${BASH_REMATCH[1]}"
+          MINOR="${BASH_REMATCH[2]}"
+          PATCH="${BASH_REMATCH[3]}"
+          VERSION_CODE=$((MAJOR * 10000 + MINOR * 100 + PATCH))
+          if [ "$VERSION_CODE" -lt 1 ]; then
+            VERSION_CODE=1
+          fi
+
+          ARCH="${INPUT_ARCH:-arm64-v8a}"
+          TAG="v$VERSION"
+          APK_NAME="DealForge-Mobile-v$VERSION.apk"
+
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "apk_name=$APK_NAME" >> "$GITHUB_OUTPUT"
+          echo "architectures=$ARCH" >> "$GITHUB_OUTPUT"
+          echo "Resolved $APK_NAME (versionCode=$VERSION_CODE, arch=$ARCH)"
+
+      - name: Install dependencies and typecheck
+        working-directory: apps/mobile
+        run: |
+          npm ci
+          npm run typecheck
+
+      - name: Prebuild Android project and assemble Release APK
+        id: apk
+        working-directory: apps/mobile
+        env:
+          CI: "1"
+          VERSION: ${{ steps.meta.outputs.version }}
+          VERSION_CODE: ${{ steps.meta.outputs.version_code }}
+          APK_NAME: ${{ steps.meta.outputs.apk_name }}
+          ANDROID_ARCHITECTURES: ${{ steps.meta.outputs.architectures }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          trap 'rm -f android/app/dealforge-release.jks' EXIT
+
+          npx expo prebuild --platform android --clean --no-install
+          CONFIG_OUT=$(node scripts/configure-android-release.mjs)
+          echo "$CONFIG_OUT"
+          SIGNING_MODE=$(echo "$CONFIG_OUT" | sed -n 's/^SIGNING_MODE=//p' | tail -n 1)
+          echo "signing_mode=${SIGNING_MODE:-default_keystore}" >> "$GITHUB_OUTPUT"
+
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon --max-workers=2
+          cd ..
+
+          cp android/app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/$APK_NAME"
+          rm -f android/app/dealforge-release.jks
+
+          cd "$GITHUB_WORKSPACE"
+          sha256sum "$APK_NAME" > "${APK_NAME}.sha256"
+          SHA256=$(awk '{print $1}' "${APK_NAME}.sha256")
+          echo "sha256=$SHA256" >> "$GITHUB_OUTPUT"
+          ls -lh "$APK_NAME" "${APK_NAME}.sha256"
+
+          APKSIGNER_BIN=$(ls -1 "$ANDROID_HOME"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -n "$APKSIGNER_BIN" ] && [ -x "$APKSIGNER_BIN" ]; then
+            "$APKSIGNER_BIN" verify --print-certs "$APK_NAME" | head -n 20
+          fi
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DealForge-Mobile-APK-${{ steps.meta.outputs.tag }}
+          path: |
+            ${{ steps.meta.outputs.apk_name }}
+            ${{ steps.meta.outputs.apk_name }}.sha256
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        if: >-
+          github.ref == 'refs/heads/main' ||
+          startsWith(github.ref, 'refs/tags/v') ||
+          (github.event_name == 'workflow_dispatch' && inputs.publish_release)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          VERSION_CODE: ${{ steps.meta.outputs.version_code }}
+          ARCH: ${{ steps.meta.outputs.architectures }}
+          APK_NAME: ${{ steps.meta.outputs.apk_name }}
+          SHA256: ${{ steps.apk.outputs.sha256 }}
+          SIGNING_MODE: ${{ steps.apk.outputs.signing_mode }}
+          OVERWRITE_RELEASE: ${{ inputs.overwrite_release }}
+        run: |
+          if [ "$SIGNING_MODE" = "release_keystore" ]; then
+            SIGNING_LABEL="正式签名密钥（ANDROID_KEYSTORE_BASE64）"
+          else
+            SIGNING_LABEL="默认调试签名（如需正式发布签名请配置 ANDROID_KEYSTORE_* 仓库 Secrets）"
+          fi
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            if [ "$OVERWRITE_RELEASE" = "true" ]; then
+              echo "Release $TAG exists; overwriting APK assets."
+              gh release upload "$TAG" "$APK_NAME" "${APK_NAME}.sha256" --clobber
+            else
+              echo "Release $TAG already exists. Bump apps/mobile/app.json expo.version or push a new vX.Y.Z tag to publish a new Release."
+            fi
+            exit 0
+          fi
+
+          TARGET_ARGS=()
+          if ! git ls-remote --tags origin "refs/tags/$TAG" | grep -q .; then
+            TARGET_ARGS=(--target "$GITHUB_SHA")
+          fi
+
+          cat > /tmp/release-notes.md <<EOF
+          DealForge Mobile ${TAG} Android 安装包
+
+          - 文件：\`${APK_NAME}\`
+          - 版本号：\`${VERSION}\`（\`versionCode=${VERSION_CODE}\`）
+          - 架构：\`${ARCH}\`
+          - 签名方式：${SIGNING_LABEL}
+          - SHA256：\`${SHA256}\`
+
+          安装后请进入底部 话术设置，切换到 名片与设置，将 API_BASE_URL 改为你的后端服务地址（例如局域网 \`http://192.168.1.8:3001\` 或公网域名）。
+          EOF
+
+          sed -i 's/^          //' /tmp/release-notes.md
+
+          gh release create "$TAG" "$APK_NAME" "${APK_NAME}.sha256" \
+            "${TARGET_ARGS[@]}" \
+            --title "DealForge Mobile ${TAG}" \
+            --notes-file /tmp/release-notes.md \
+            --generate-notes
