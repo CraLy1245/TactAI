@@ -5,7 +5,7 @@ Machine-readable architecture map for AI coding agents and engineers working in 
 ## 1. System Overview & Hard Invariants
 
 - **Product**: Cross-border B2B supply chain negotiation trainer mobile app (Android standalone APK / iOS / Expo Web) with real WeChat screenshot analysis.
-- **Standalone Local-Only Mobile Runtime (`v2.0.0+`)**:
+- **Standalone Local-Only Mobile Runtime (`v1.0.0+`)**:
   - `apps/mobile` runs **100% locally on the phone** with **zero dependency on `apps/api` or any external server**.
   - All persistence (scenarios, sessions, messages, review reports, playbook items, seller profile, AI config, network proxy settings) lives on-device in `AsyncStorage`.
   - Gemini API calls execute directly from the mobile app over REST (`POST {root}/v1beta/interactions`) with `x-goog-api-key` and `Api-Revision: 2026-05-20`.
@@ -37,7 +37,7 @@ Machine-readable architecture map for AI coding agents and engineers working in 
 ### Mobile (`apps/mobile`) — Primary Runtime
 | Path | Responsibility & Key Exports |
 | --- | --- |
-| `apps/mobile/app.json` | App metadata (`com.dealforge.mobile`, `version: "2.0.0"`, `versionCode: 20000`), permissions (`READ_MEDIA_IMAGES`), `web.output: "single"` |
+| `apps/mobile/app.json` | App metadata (`com.dealforge.mobile`, `version: "1.0.0"`, `versionCode: 10000`), permissions (`READ_MEDIA_IMAGES`), `web.output: "single"` |
 | `apps/mobile/scripts/configure-android-release.mjs` | Expo CNG prebuild patcher: injects `DealForgeHttpModule.java` + `DealForgeHttpPackage.java`, registers package in `MainApplication.kt`, adds R8 keep rules, sets `usesCleartextTraffic="true"`, configures `reactNativeArchitectures` / JVM heap, version, and dual signing |
 | `apps/mobile/app/_layout.tsx` | Root `Stack` (`(tabs)`, `chat/[id]`, `report/[sessionId]`, `screenshot-import`, `scenario-builder`), `SafeAreaProvider`, `AppSettingsProvider` |
 | `apps/mobile/app/+not-found.tsx` | Fallback route linking back to `/(tabs)` |
@@ -103,6 +103,6 @@ Response parsing in `aiEngine.ts`:
 
 - Workflow: `.github/workflows/build-apk.yml` (`contents: write`, Node 22, Temurin Java 21, Gradle 9.4.1 via `setup-gradle@v4`).
 - Runs `npx expo prebuild --platform android --clean --no-install`, then `node scripts/configure-android-release.mjs` (injects `DealForgeHttpModule` + `DealForgeHttpPackage` + R8 rule + signing/version config), then `./gradlew assembleRelease --no-daemon --max-workers=2`.
-- Version resolution: `refs/tags/vX.Y.Z` or `apps/mobile/app.json` `expo.version` (`2.0.0` -> `versionCode=20000`).
+- Version resolution: `refs/tags/vX.Y.Z` or `apps/mobile/app.json` `expo.version` (`1.0.0` -> `versionCode=10000`). Bump patch (`1.0.x`) or minor (`1.x.0`) versions by default; only bump major (`X.0.0`) for major releases.
 - Outputs: `DealForge-Mobile-v<version>.apk` and `.sha256` uploaded as Actions artifact and GitHub Release asset.
 - Never commit `apps/mobile/android/` or `*.jks`.

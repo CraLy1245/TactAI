@@ -20,8 +20,8 @@ const javaPkgDir = path.join(
 const mainAppKtPath = path.join(javaPkgDir, "MainApplication.kt");
 const keystorePath = path.join(androidDir, "app", "dealforge-release.jks");
 
-const version = (process.env.VERSION || "2.0.0").trim();
-const versionCodeRaw = Number(process.env.VERSION_CODE || "20000");
+const version = (process.env.VERSION || "1.0.0").trim();
+const versionCodeRaw = Number(process.env.VERSION_CODE || "10000");
 if (!Number.isInteger(versionCodeRaw) || versionCodeRaw < 1) {
   throw new Error(`Invalid VERSION_CODE: ${process.env.VERSION_CODE}`);
 }

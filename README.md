@@ -4,7 +4,7 @@
 
 面向 AI Agent 或新接入开发者的系统设计索引见 [`ARCHITECTURE.md`](ARCHITECTURE.md) 与 [`AGENTS.md`](AGENTS.md)。
 
-## v2.0.0 核心特性
+## 核心特性
 
 1. **完全本地运行，零外部依赖**
    - 所有场景、聊天记录、对方内心想法、复盘报告、话术库、卖家名片和模型/代理配置均保存在手机本地（`AsyncStorage`）。
@@ -37,7 +37,7 @@
 
 ## 安装与使用
 
-1. 前往仓库 [Releases](https://github.com/CraLy1245/TactAI/releases) 下载最新 `DealForge-Mobile-v2.0.0.apk` 并安装到 Android 手机。
+1. 前往仓库 [Releases](https://github.com/CraLy1245/TactAI/releases) 下载最新 `DealForge-Mobile-v1.0.0.apk` 并安装到 Android 手机。
 2. 安装后即可直接离线练习全部流程（默认开启本地演示引擎）。
 3. 如需接入在线 Gemini 模型：
    - 打开底部 **话术设置**，切换到 **名片与设置**。

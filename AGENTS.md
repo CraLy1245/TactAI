@@ -23,6 +23,9 @@ Read `ARCHITECTURE.md` first before making non-trivial edits. It contains the fu
    - Never hardcode API keys in source code or logs.
 6. **Copy and UI style**:
    - Do not add emojis, decorative Unicode symbols (arrows, circled numbers, corner brackets, warning glyphs), `Sparkles` icons, or AI-sounding buzzwords in UI copy, seeded data, native Java messages, demo responses, or prompts.
-7. **Verification**:
+7. **Versioning**:
+   - Current baseline version is `1.0.0` (`versionCode: 10000`).
+   - Always bump patch (`1.0.x`) or minor (`1.x.0`) versions for routine updates and fixes. Only bump the major version (`X.0.0`) when the user explicitly agrees or the change qualifies as a major release.
+8. **Verification**:
    - Run `npm --prefix apps/mobile run typecheck` (or `npm run typecheck`) after edits.
    - Do not commit `apps/mobile/android/`, `*.jks`, `apps/api/.env`, `apps/api/prisma/*.db*`, or `node_modules/`.
