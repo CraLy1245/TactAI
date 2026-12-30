@@ -4,11 +4,8 @@ on:
   push:
     branches:
       - main
-    paths:
-      - "apps/mobile/**"
-      - ".github/workflows/build-apk.yml"
-  tags:
-    - "v*"
+    tags:
+      - "v*"
   workflow_dispatch:
     inputs:
       architectures:
