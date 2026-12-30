@@ -1,0 +1,104 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model Scenario {
+  id                 String    @id @default(cuid())
+  slug               String?   @unique
+  title              String
+  difficulty         String    @default("进阶") // 地狱级 | 进阶 | 高压 | 实战克隆 | 自定义
+  category           String    @default("供应链谈判")
+  description        String
+  opponentName       String
+  opponentRole       String
+  opponentCompany    String
+  opponentAvatar     String    @default("厂")
+  persona            String
+  dealContext        String
+  hiddenTrapsJson    String    @default("[]")
+  keyQuestionsJson   String    @default("[]")
+  openingMessagesJson String   @default("[]")
+  initialTrust       Int       @default(35)
+  initialGuard       Int       @default(65)
+  initialConcession  Int       @default(20)
+  initialUrgency     Int       @default(40)
+  source             String    @default("preset") // preset | custom | screenshot
+  isPreset           Boolean   @default(false)
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  sessions           Session[]
+}
+
+model Session {
+  id                String        @id @default(cuid())
+  scenarioId        String
+  scenario          Scenario      @relation(fields: [scenarioId], references: [id], onDelete: Cascade)
+  mode              String        @default("training") // training | blind
+  status            String        @default("active")   // active | completed
+  stageStatus       String        @default("opening")  // opening | probing | bargaining | closing | stalled | collapsed
+  trust             Int           @default(35)
+  guard             Int           @default(65)
+  concession        Int           @default(20)
+  urgency           Int           @default(40)
+  lastDeltaJson     String?
+  lastDodgedJson    String        @default("[]")
+  sellerProfileJson String        @default("{}")
+  turnCount         Int           @default(0)
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  messages          Message[]
+  review            ReviewReport?
+}
+
+model Message {
+  id                  String   @id @default(cuid())
+  sessionId           String
+  session             Session  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  role                String   // user | opponent | system
+  content             String
+  turnIndex           Int      @default(0)
+  bubbleIndex         Int      @default(0)
+  innerMonologue      String?
+  stateDeltaJson      String?
+  dodgedQuestionsJson String?
+  stageStatus         String?
+  aiMode              String?  // gemini | demo
+  createdAt           DateTime @default(now())
+
+  @@index([sessionId, createdAt])
+}
+
+model ReviewReport {
+  id             String   @id @default(cuid())
+  sessionId      String   @unique
+  session        Session  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  overallScore   Int
+  grade          String
+  summary        String
+  dimensionsJson String
+  highlightsJson String
+  mistakesJson   String
+  nextDrillTip   String
+  modelUsed      String
+  fallbackUsed   Boolean  @default(false)
+  aiMode         String   @default("demo") // gemini | demo
+  createdAt      DateTime @default(now())
+}
+
+model PlaybookItem {
+  id           String   @id @default(cuid())
+  tag          String   // 开场背书 | 拿样话术 | 拉回追问 | 淡季砍 MOQ | 体面撤退
+  title        String
+  content      String
+  scenarioNote String   @default("")
+  source       String   @default("preset") // preset | custom | review | screenshot
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+}

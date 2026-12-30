@@ -1,0 +1,37 @@
+# Dependencies
+node_modules/
+apps/api/node_modules/
+apps/mobile/node_modules/
+
+# Environment & secrets
+.env
+.env.local
+.env.*.local
+apps/api/.env
+apps/api/.env.local
+apps/mobile/.env
+apps/mobile/.env.local
+
+# SQLite database files
+apps/api/prisma/*.db
+apps/api/prisma/*.db-journal
+apps/api/prisma/*.db-shm
+apps/api/prisma/*.db-wal
+*.db
+*.db-journal
+
+# Expo / build outputs
+.expo/
+apps/mobile/.expo/
+dist/
+apps/api/dist/
+apps/mobile/dist/
+web-build/
+apps/mobile/web-build/
+*.tsbuildinfo
+
+# Logs & OS files
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db

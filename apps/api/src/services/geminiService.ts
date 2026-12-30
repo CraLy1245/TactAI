@@ -1,0 +1,753 @@
+import { GoogleGenAI } from "@google/genai";
+import { config, getGeminiApiKey, isGeminiConfigured } from "../config.js";
+import type {
+  DimensionScore,
+  DraftCheckResult,
+  OpponentTurnResult,
+  ReviewResult,
+  ScreenshotAnalysisResult,
+  SellerProfile,
+  StageStatus,
+  StateMetrics,
+} from "../types.js";
+import { clamp, computeGrade } from "../types.js";
+import {
+  demoDraftCheck,
+  demoOpponentTurn,
+  demoReviewReport,
+  demoScreenshotAnalysis,
+  type HistoryMessage,
+  type ScenarioSnapshot,
+} from "./demoEngine.js";
+
+const STYLE_GUARDRAIL = `
+语言与格式硬性要求：
+- 所有输出字段严禁使用任何 emoji、星号、方括号（如【】）、直角引号（如「」）、箭头（如→）、圈号（如①②）或斜杠拼接模板（如“样品/试单”）。
+- 严禁使用“闭环、赋能、抓手、立项红线、破局、三连击、稳健可发、高危草稿、精准诊断”等套话或客服腔。
+- 说话必须像真实的深圳跨境卖家和工厂老板在微信里发消息：简短、自然、直接、口语化。`;
+
+function createClient(): GoogleGenAI {
+  const apiKey = getGeminiApiKey();
+  if (!apiKey) {
+    throw new Error("GEMINI_API_KEY is not configured");
+  }
+  return new GoogleGenAI({ apiKey });
+}
+
+function parseJsonResponse<T>(rawText: string | null | undefined, label: string): T {
+  if (!rawText || !rawText.trim()) {
+    throw new Error(`Gemini returned empty output for ${label}`);
+  }
+  const cleaned = rawText
+    .trim()
+    .replace(/^```json\s*/i, "")
+    .replace(/^```\s*/i, "")
+    .replace(/\s*```$/i, "")
+    .trim();
+  return JSON.parse(cleaned) as T;
+}
+
+function shouldFallbackToFastModel(err: unknown): boolean {
+  const msg = String(err instanceof Error ? err.message : err).toLowerCase();
+  return (
+    msg.includes("quota") ||
+    msg.includes("rate") ||
+    msg.includes("429") ||
+    msg.includes("403") ||
+    msg.includes("404") ||
+    msg.includes("not found") ||
+    msg.includes("permission") ||
+    msg.includes("exhausted") ||
+    msg.includes("overloaded") ||
+    msg.includes("503") ||
+    msg.includes("500")
+  );
+}
+
+const OPPONENT_TURN_SCHEMA = {
+  type: "object",
+  properties: {
+    reply_messages: {
+      type: "array",
+      description:
+        "1到2条模拟真人在手机微信发送的简短口语化中文回复，每条10到45字，不写长段落，不带表情符号。",
+      items: { type: "string" },
+    },
+    inner_monologue: {
+      type: "string",
+      description:
+        "对手此刻真实的想法（如是否怀疑对方是抄板同行、是否隐瞒已供家数或专利未下证、心里底线是多少）。",
+    },
+    state_delta: {
+      type: "object",
+      properties: {
+        trust: { type: "integer", description: "信任变化 -20 到 +20" },
+        guard: { type: "integer", description: "防备变化 -20 到 +20" },
+        concession: { type: "integer", description: "让步意愿变化 -20 到 +20" },
+        urgency: { type: "integer", description: "紧迫感变化 -20 到 +20" },
+      },
+      required: ["trust", "guard", "concession", "urgency"],
+    },
+    dodged_questions: {
+      type: "array",
+      description:
+        "如果本轮回复故意回避、模糊带过或跳过了买家的关键问题（如美国专利、UL/FCC认证、华氏度切换、真实已供家数、验货条款、补偿方案），逐条列出；没跳过则为空数组。",
+      items: {
+        type: "object",
+        properties: {
+          topic: { type: "string" },
+          reason: { type: "string" },
+          suggestedFollowUp: {
+            type: "string",
+            description: "一条可直接发出的拉回追问话术，自然口语化",
+          },
+        },
+        required: ["topic", "reason", "suggestedFollowUp"],
+      },
+    },
+    stage_status: {
+      type: "string",
+      enum: ["opening", "probing", "bargaining", "closing", "stalled", "collapsed"],
+    },
+  },
+  required: [
+    "reply_messages",
+    "inner_monologue",
+    "state_delta",
+    "dodged_questions",
+    "stage_status",
+  ],
+};
+
+const DRAFT_CHECK_SCHEMA = {
+  type: "object",
+  properties: {
+    riskLevel: { type: "string", enum: ["low", "medium", "high"] },
+    verdict: { type: "string" },
+    prematureReveal: { type: "boolean" },
+    copycatAlarm: { type: "boolean" },
+    hasClearCta: { type: "boolean" },
+    checks: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          label: { type: "string" },
+          passed: { type: "boolean" },
+          note: { type: "string" },
+        },
+        required: ["label", "passed", "note"],
+      },
+    },
+    issues: {
+      type: "array",
+      items: { type: "string" },
+    },
+    rewrites: {
+      type: "array",
+      description: "必须给出2版优化话术：第1版温和好商量，第2版直接要准话。",
+      items: {
+        type: "object",
+        properties: {
+          style: { type: "string" },
+          tag: { type: "string" },
+          text: { type: "string" },
+          rationale: { type: "string" },
+        },
+        required: ["style", "tag", "text", "rationale"],
+      },
+    },
+  },
+  required: [
+    "riskLevel",
+    "verdict",
+    "prematureReveal",
+    "copycatAlarm",
+    "hasClearCta",
+    "checks",
+    "issues",
+    "rewrites",
+  ],
+};
+
+const REVIEW_REPORT_SCHEMA = {
+  type: "object",
+  properties: {
+    overallScore: { type: "integer" },
+    summary: { type: "string" },
+    dimensions: {
+      type: "array",
+      description:
+        "必须包含6个固定维度：trust(信任建立)、pacing(节奏把控)、anchor(锚点保护)、probing(追问深度)、riskControl(防套路)、cta(推进动作)",
+      items: {
+        type: "object",
+        properties: {
+          key: {
+            type: "string",
+            enum: ["trust", "pacing", "anchor", "probing", "riskControl", "cta"],
+          },
+          label: { type: "string" },
+          score: { type: "integer" },
+          comment: { type: "string" },
+        },
+        required: ["key", "label", "score", "comment"],
+      },
+    },
+    highlights: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          turnIndex: { type: "integer" },
+          userQuote: { type: "string" },
+          opponentReply: { type: "string" },
+          innerMonologue: { type: "string" },
+          analysis: { type: "string" },
+          expertRewrite: { type: "string" },
+          suggestedTag: { type: "string" },
+        },
+        required: [
+          "turnIndex",
+          "userQuote",
+          "opponentReply",
+          "innerMonologue",
+          "analysis",
+          "expertRewrite",
+          "suggestedTag",
+        ],
+      },
+    },
+    mistakes: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          turnIndex: { type: "integer" },
+          userQuote: { type: "string" },
+          opponentReply: { type: "string" },
+          innerMonologue: { type: "string" },
+          analysis: { type: "string" },
+          expertRewrite: { type: "string" },
+          suggestedTag: { type: "string" },
+        },
+        required: [
+          "turnIndex",
+          "userQuote",
+          "opponentReply",
+          "innerMonologue",
+          "analysis",
+          "expertRewrite",
+          "suggestedTag",
+        ],
+      },
+    },
+    nextDrillTip: { type: "string" },
+  },
+  required: [
+    "overallScore",
+    "summary",
+    "dimensions",
+    "highlights",
+    "mistakes",
+    "nextDrillTip",
+  ],
+};
+
+const SCREENSHOT_ANALYSIS_SCHEMA = {
+  type: "object",
+  properties: {
+    situationSummary: { type: "string" },
+    opponentIntent: { type: "string" },
+    detectedStage: { type: "string" },
+    riskFlags: {
+      type: "array",
+      items: { type: "string" },
+    },
+    suggestedReplies: {
+      type: "array",
+      description: "给出3条不同策略的下一句微信回复建议",
+      items: {
+        type: "object",
+        properties: {
+          style: { type: "string" },
+          tag: { type: "string" },
+          text: { type: "string" },
+          rationale: { type: "string" },
+        },
+        required: ["style", "tag", "text", "rationale"],
+      },
+    },
+    extractedScenario: {
+      type: "object",
+      properties: {
+        title: { type: "string" },
+        difficulty: { type: "string" },
+        category: { type: "string" },
+        description: { type: "string" },
+        opponentName: { type: "string" },
+        opponentRole: { type: "string" },
+        opponentCompany: { type: "string" },
+        opponentAvatar: { type: "string" },
+        persona: { type: "string" },
+        dealContext: { type: "string" },
+        hiddenTraps: { type: "array", items: { type: "string" } },
+        keyQuestions: { type: "array", items: { type: "string" } },
+        openingMessages: { type: "array", items: { type: "string" } },
+        initialTrust: { type: "integer" },
+        initialGuard: { type: "integer" },
+        initialConcession: { type: "integer" },
+        initialUrgency: { type: "integer" },
+      },
+      required: [
+        "title",
+        "difficulty",
+        "category",
+        "description",
+        "opponentName",
+        "opponentRole",
+        "opponentCompany",
+        "opponentAvatar",
+        "persona",
+        "dealContext",
+        "hiddenTraps",
+        "keyQuestions",
+        "openingMessages",
+        "initialTrust",
+        "initialGuard",
+        "initialConcession",
+        "initialUrgency",
+      ],
+    },
+  },
+  required: [
+    "situationSummary",
+    "opponentIntent",
+    "detectedStage",
+    "riskFlags",
+    "suggestedReplies",
+    "extractedScenario",
+  ],
+};
+
+function formatSellerContext(profile?: SellerProfile): string {
+  if (!profile) return "卖家未填写详细名片";
+  const parts = [
+    profile.name ? `称呼：${profile.name}` : "",
+    profile.city ? `城市：${profile.city}` : "",
+    profile.company ? `公司：${profile.company}` : "",
+    profile.category ? `主营类目：${profile.category}` : "",
+    profile.monthlyVolume ? `月销体量：${profile.monthlyVolume}` : "",
+  ].filter(Boolean);
+  return parts.length > 0 ? parts.join("，") : "卖家未填写详细名片";
+}
+
+function formatTranscript(history: HistoryMessage[]): string {
+  if (history.length === 0) return "尚未开始对话";
+  return history
+    .map((m) => {
+      const roleLabel =
+        m.role === "user" ? "买家" : m.role === "opponent" ? "工厂" : "系统";
+      return `第${m.turnIndex}轮 ${roleLabel}：${m.content}`;
+    })
+    .join("\n");
+}
+
+export async function generateOpponentTurn(params: {
+  scenario: ScenarioSnapshot;
+  history: HistoryMessage[];
+  userMessage: string;
+  currentMetrics: StateMetrics;
+  sellerProfile?: SellerProfile;
+}): Promise<OpponentTurnResult> {
+  if (!isGeminiConfigured()) {
+    if (config.allowDemoFallback) {
+      return demoOpponentTurn(params);
+    }
+    throw new Error("GEMINI_API_KEY is missing and demo fallback is disabled");
+  }
+
+  const ai = createClient();
+  const { scenario, history, userMessage, currentMetrics, sellerProfile } = params;
+
+  const systemInstruction = `你是 DealForge 跨境供应链谈判练习中的工厂或供应商角色，正在微信上与一名亚马逊卖家对话。
+你的角色：${scenario.opponentName}（${scenario.opponentCompany}，${scenario.opponentRole}）
+人设与说话风格：${scenario.persona}
+交易背景：${scenario.dealContext}
+隐藏底牌与陷阱（不要主动招供，只有被抓住证据或信任很高时才局部松口）：
+${scenario.hiddenTraps.map((t, i) => `${i + 1}. ${t}`).join("\n")}
+关键核验问题清单：
+${scenario.keyQuestions.map((q, i) => `${i + 1}. ${q}`).join("\n")}
+买家名片参考：${formatSellerContext(sellerProfile)}
+
+输出规则：
+1. reply_messages 只能输出 1 到 2 条短句，还原真人在手机微信上的打字习惯（简短、口语化、有停顿感），不要写首先其次或感谢咨询这类客服话。
+2. inner_monologue 用第一人称写你此刻真实想法和算计，大白话直接说。
+3. state_delta 依据买家话术真实评分变化（-20到+20）。没报身份就压价或要资料必须拉高 guard。
+4. dodged_questions：只要你在本轮模糊带过或跳过了买家提到的关键问题（例如美国专利、UL或FCC认证、华氏度切换、真实供货家数、AQL验货、偷换开关等），就必须在 dodged_questions 中诚实记录并给出 suggestedFollowUp。${STYLE_GUARDRAIL}`;
+
+  const prompt = `当前状态值：信任=${currentMetrics.trust}，防备=${currentMetrics.guard}，让步=${currentMetrics.concession}，紧迫=${currentMetrics.urgency}
+历史微信对话：
+${formatTranscript(history)}
+
+买家刚刚发来新消息：
+"${userMessage}"
+
+请以工厂角色生成下一轮响应。`;
+
+  const interaction = await ai.interactions.create({
+    model: config.fastModel,
+    store: false,
+    system_instruction: systemInstruction,
+    input: prompt,
+    response_format: {
+      type: "text",
+      mime_type: "application/json",
+      schema: OPPONENT_TURN_SCHEMA,
+    },
+    generation_config: {
+      max_output_tokens: 1400,
+    },
+  });
+
+  const parsed = parseJsonResponse<{
+    reply_messages: string[];
+    inner_monologue: string;
+    state_delta: { trust: number; guard: number; concession: number; urgency: number };
+    dodged_questions: Array<{ topic: string; reason: string; suggestedFollowUp: string }>;
+    stage_status: StageStatus;
+  }>(interaction.output_text, "generateOpponentTurn");
+
+  const validReplies = (parsed.reply_messages || [])
+    .map((s) => String(s).trim())
+    .filter(Boolean)
+    .slice(0, 2);
+
+  return {
+    reply_messages: validReplies.length > 0 ? validReplies : ["我这边先确认一下，你再说具体点"],
+    inner_monologue: String(parsed.inner_monologue || "先稳住观察对方意图。"),
+    state_delta: {
+      trust: clamp(parsed.state_delta?.trust ?? 0, -25, 25),
+      guard: clamp(parsed.state_delta?.guard ?? 0, -25, 25),
+      concession: clamp(parsed.state_delta?.concession ?? 0, -25, 25),
+      urgency: clamp(parsed.state_delta?.urgency ?? 0, -25, 25),
+    },
+    dodged_questions: Array.isArray(parsed.dodged_questions)
+      ? parsed.dodged_questions
+          .filter((d) => d && d.topic && d.reason)
+          .slice(0, 3)
+          .map((d) => ({
+            topic: String(d.topic),
+            reason: String(d.reason),
+            suggestedFollowUp: String(
+              d.suggestedFollowUp || `麻烦您正面确认一下${d.topic}的具体情况？`
+            ),
+          }))
+      : [],
+    stage_status: parsed.stage_status || "probing",
+    aiMode: "gemini",
+    modelUsed: config.fastModel,
+  };
+}
+
+export async function analyzeDraftCheck(params: {
+  draft: string;
+  scenario?: ScenarioSnapshot;
+  history?: HistoryMessage[];
+  sellerProfile?: SellerProfile;
+  dodgedTopics?: string[];
+}): Promise<DraftCheckResult> {
+  if (!isGeminiConfigured()) {
+    if (config.allowDemoFallback) {
+      return demoDraftCheck(params);
+    }
+    throw new Error("GEMINI_API_KEY is missing and demo fallback is disabled");
+  }
+
+  const ai = createClient();
+  const systemInstruction = `你是做亚马逊供应链谈判多年的老采购，在卖家发微信前帮忙检查草稿风险。
+重点检查三件事：
+1. 有没有过早暴露预算或最低价；
+2. 有没有没先介绍身份就直接要专利、底价或砍起订量，容易被工厂怀疑成同行抄板；
+3. 结尾有没有明确的下一步动作或提问。
+同时给出 2 版可直接发微信的口语化改写：
+- 第1版：温和好商量
+- 第2版：直接要准话
+改写时自然带入卖家的真实身份名片。${STYLE_GUARDRAIL}`;
+
+  const prompt = `谈判剧本：${params.scenario ? `${params.scenario.title}（${params.scenario.dealContext}）` : "微信临时咨询"}
+卖家身份名片：${formatSellerContext(params.sellerProfile)}
+当前还没回复清楚的问题：${params.dodgedTopics?.length ? params.dodgedTopics.join("；") : "暂无"}
+近期对话上下文：
+${formatTranscript((params.history || []).slice(-8))}
+
+卖家准备发送的草稿：
+"${params.draft}"
+
+请给出检查结果和 2 版微信改写。`;
+
+  const interaction = await ai.interactions.create({
+    model: config.fastModel,
+    store: false,
+    system_instruction: systemInstruction,
+    input: prompt,
+    response_format: {
+      type: "text",
+      mime_type: "application/json",
+      schema: DRAFT_CHECK_SCHEMA,
+    },
+    generation_config: {
+      max_output_tokens: 1500,
+    },
+  });
+
+  const parsed = parseJsonResponse<Omit<DraftCheckResult, "aiMode" | "modelUsed">>(
+    interaction.output_text,
+    "analyzeDraftCheck"
+  );
+
+  return {
+    riskLevel: parsed.riskLevel || "medium",
+    verdict: String(parsed.verdict || "建议微调后再发送"),
+    prematureReveal: Boolean(parsed.prematureReveal),
+    copycatAlarm: Boolean(parsed.copycatAlarm),
+    hasClearCta: Boolean(parsed.hasClearCta),
+    checks: Array.isArray(parsed.checks) ? parsed.checks.slice(0, 4) : [],
+    issues: Array.isArray(parsed.issues) ? parsed.issues.map(String) : [],
+    rewrites: Array.isArray(parsed.rewrites) ? parsed.rewrites.slice(0, 2) : [],
+    aiMode: "gemini",
+    modelUsed: config.fastModel,
+  };
+}
+
+export async function generateReviewReport(params: {
+  scenario: ScenarioSnapshot;
+  messages: HistoryMessage[];
+  finalMetrics: StateMetrics;
+}): Promise<ReviewResult> {
+  if (!isGeminiConfigured()) {
+    if (config.allowDemoFallback) {
+      return demoReviewReport(params);
+    }
+    throw new Error("GEMINI_API_KEY is missing and demo fallback is disabled");
+  }
+
+  const ai = createClient();
+  const systemInstruction = `你是经验丰富的跨境电商供应链采购总监，请对这场模拟微信谈判输出务实的复盘报告。
+评分维度必须包含且仅包含以下 6 个维度（每项 0 到 100 分）：
+- trust：信任建立
+- pacing：节奏把控
+- anchor：锚点保护
+- probing：追问深度
+- riskControl：防套路
+- cta：推进动作
+请引用真实对话原文和当时的对方想法，挑选 1 到 2 个做得好的地方和 1 到 2 个需要改进的问题，并为每条提供可直接复制收藏的参考改法（标签从 开场背书、拿样话术、拉回追问、淡季砍 MOQ、体面撤退 里选一个）。${STYLE_GUARDRAIL}`;
+
+  const prompt = `剧本：${params.scenario.title}（难度：${params.scenario.difficulty}）
+交易背景：${params.scenario.dealContext}
+隐藏陷阱：${params.scenario.hiddenTraps.join("；")}
+终局状态：信任=${params.finalMetrics.trust}，防备=${params.finalMetrics.guard}，让步=${params.finalMetrics.concession}，紧迫=${params.finalMetrics.urgency}
+
+完整对话记录（含对方想法）：
+${params.messages
+  .map(
+    (m) =>
+      `第${m.turnIndex}轮 ${m.role === "user" ? "买家" : "工厂"}：${m.content}${
+        m.innerMonologue ? ` （对方想法：${m.innerMonologue}）` : ""
+      }`
+  )
+  .join("\n")}
+
+请生成复盘报告。`;
+
+  let modelUsed = config.reasoningModel;
+  let fallbackUsed = false;
+  let outputText: string | null | undefined;
+
+  try {
+    const interaction = await ai.interactions.create({
+      model: config.reasoningModel,
+      store: false,
+      system_instruction: systemInstruction,
+      input: prompt,
+      response_format: {
+        type: "text",
+        mime_type: "application/json",
+        schema: REVIEW_REPORT_SCHEMA,
+      },
+      generation_config: {
+        max_output_tokens: 2800,
+      },
+    });
+    outputText = interaction.output_text;
+  } catch (err) {
+    if (shouldFallbackToFastModel(err) && config.reasoningModel !== config.fastModel) {
+      modelUsed = config.fastModel;
+      fallbackUsed = true;
+      const fallbackInteraction = await ai.interactions.create({
+        model: config.fastModel,
+        store: false,
+        system_instruction: systemInstruction,
+        input: prompt,
+        response_format: {
+          type: "text",
+          mime_type: "application/json",
+          schema: REVIEW_REPORT_SCHEMA,
+        },
+        generation_config: {
+          max_output_tokens: 2400,
+        },
+      });
+      outputText = fallbackInteraction.output_text;
+    } else {
+      throw err;
+    }
+  }
+
+  const parsed = parseJsonResponse<{
+    overallScore: number;
+    summary: string;
+    dimensions: DimensionScore[];
+    highlights: ReviewResult["highlights"];
+    mistakes: ReviewResult["mistakes"];
+    nextDrillTip: string;
+  }>(outputText, "generateReviewReport");
+
+  const labelMap: Record<DimensionScore["key"], string> = {
+    trust: "信任建立",
+    pacing: "节奏把控",
+    anchor: "锚点保护",
+    probing: "追问深度",
+    riskControl: "防套路",
+    cta: "推进动作",
+  };
+
+  const normalizedDimensions: DimensionScore[] = (
+    ["trust", "pacing", "anchor", "probing", "riskControl", "cta"] as const
+  ).map((key) => {
+    const found = parsed.dimensions?.find((d) => d.key === key);
+    return {
+      key,
+      label: found?.label || labelMap[key],
+      score: clamp(found?.score ?? 65, 0, 100),
+      comment: String(found?.comment || "继续保持稳定沟通节奏。"),
+    };
+  });
+
+  const computedScore = clamp(
+    parsed.overallScore ??
+      Math.round(
+        normalizedDimensions.reduce((sum, d) => sum + d.score, 0) /
+          normalizedDimensions.length
+      ),
+    0,
+    100
+  );
+
+  return {
+    overallScore: computedScore,
+    grade: computeGrade(computedScore),
+    summary: String(parsed.summary || "已完成本场谈判复盘。"),
+    dimensions: normalizedDimensions,
+    highlights: Array.isArray(parsed.highlights) ? parsed.highlights.slice(0, 3) : [],
+    mistakes: Array.isArray(parsed.mistakes) ? parsed.mistakes.slice(0, 3) : [],
+    nextDrillTip: String(parsed.nextDrillTip || "建议再切到盲测模式练习一次。"),
+    modelUsed,
+    fallbackUsed,
+    aiMode: "gemini",
+  };
+}
+
+export async function analyzeWeChatScreenshots(params: {
+  images: Array<{ base64: string; mimeType: string }>;
+  note?: string;
+  sellerProfile?: SellerProfile;
+}): Promise<ScreenshotAnalysisResult> {
+  if (!isGeminiConfigured()) {
+    if (config.allowDemoFallback) {
+      return demoScreenshotAnalysis({
+        imageCount: params.images.length,
+        note: params.note,
+      });
+    }
+    throw new Error("GEMINI_API_KEY is missing and demo fallback is disabled");
+  }
+
+  const ai = createClient();
+  const systemInstruction = `你是熟悉跨境电商供应链的老采购，通过微信聊天截图判断工厂销售的施压套路、真实意图和避而不谈的问题。
+请分析用户上传的 1 到 5 张微信聊天记录截图（左侧通常为工厂或供应商，右侧为卖家本人）：
+1. 总结当前局势 situationSummary、对方真实意图 opponentIntent、当前阶段 detectedStage 和风险点 riskFlags；
+2. 给出 3 条不同风格的下一句微信回复建议，带入卖家身份名片，口语化可直接复制发送；
+3. 生成 extractedScenario，让用户可还原这位对手进模拟聊天室继续练（openingMessages 摘取或还原对方最新发来的 1 到 2 句话）。${STYLE_GUARDRAIL}`;
+
+  const inputParts: Array<
+    | { type: "text"; text: string }
+    | { type: "image"; data: string; mime_type: string }
+  > = [
+    {
+      type: "text",
+      text: `卖家身份名片：${formatSellerContext(params.sellerProfile)}\n卖家补充背景：${
+        params.note?.trim() || "无"
+      }\n共上传 ${params.images.length} 张微信聊天截图，请分析局势并给出回复建议与可练习副本。`,
+    },
+    ...params.images.map((img) => ({
+      type: "image" as const,
+      data: img.base64.replace(/^data:[^;]+;base64,/, ""),
+      mime_type: img.mimeType || "image/jpeg",
+    })),
+  ];
+
+  const interaction = await ai.interactions.create({
+    model: config.fastModel,
+    store: false,
+    system_instruction: systemInstruction,
+    input: inputParts,
+    response_format: {
+      type: "text",
+      mime_type: "application/json",
+      schema: SCREENSHOT_ANALYSIS_SCHEMA,
+    },
+    generation_config: {
+      max_output_tokens: 2400,
+    },
+  });
+
+  const parsed = parseJsonResponse<
+    Omit<ScreenshotAnalysisResult, "aiMode" | "modelUsed">
+  >(interaction.output_text, "analyzeWeChatScreenshots");
+
+  const ex = parsed.extractedScenario;
+
+  return {
+    situationSummary: String(parsed.situationSummary || "已完成截图分析"),
+    opponentIntent: String(parsed.opponentIntent || "对方正在试探你的体量与底线"),
+    detectedStage: String(parsed.detectedStage || "试探摸底期"),
+    riskFlags: Array.isArray(parsed.riskFlags) ? parsed.riskFlags.map(String) : [],
+    suggestedReplies: Array.isArray(parsed.suggestedReplies)
+      ? parsed.suggestedReplies.slice(0, 3)
+      : [],
+    extractedScenario: {
+      title: String(ex?.title || "截图还原：供应商对手"),
+      difficulty: String(ex?.difficulty || "实战克隆"),
+      category: String(ex?.category || "微信截图还原"),
+      description: String(ex?.description || "根据微信截图整理的谈判剧本"),
+      opponentName: String(ex?.opponentName || "供应商销售"),
+      opponentRole: String(ex?.opponentRole || "业务经理"),
+      opponentCompany: String(ex?.opponentCompany || "微信实聊工厂"),
+      opponentAvatar: String(ex?.opponentAvatar || "供").slice(0, 1),
+      persona: String(ex?.persona || "谨慎防备、注重单量与利润的工厂业务员"),
+      dealContext: String(ex?.dealContext || "微信谈判情境"),
+      hiddenTraps: Array.isArray(ex?.hiddenTraps) ? ex.hiddenTraps.map(String) : [],
+      keyQuestions: Array.isArray(ex?.keyQuestions) ? ex.keyQuestions.map(String) : [],
+      openingMessages:
+        Array.isArray(ex?.openingMessages) && ex.openingMessages.length > 0
+          ? ex.openingMessages.map(String).slice(0, 2)
+          : ["咱们继续刚才那个条件聊，你这边到底什么量？"],
+      initialTrust: clamp(ex?.initialTrust ?? 35, 10, 90),
+      initialGuard: clamp(ex?.initialGuard ?? 70, 10, 95),
+      initialConcession: clamp(ex?.initialConcession ?? 20, 5, 80),
+      initialUrgency: clamp(ex?.initialUrgency ?? 40, 10, 90),
+    },
+    aiMode: "gemini",
+    modelUsed: config.fastModel,
+  };
+}
