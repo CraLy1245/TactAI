@@ -598,7 +598,10 @@ export function demoOpponentTurn(params: {
     scenario.title.includes("深圳私模") || scenario.persona.includes("私模");
   const isQuality =
     scenario.title.includes("退货") || scenario.title.includes("索赔");
-  const isPreset1688 = scenario.title.includes("1688");
+  const isPreset1688 =
+    scenario.title.includes("1688") ||
+    scenario.title.includes("淡季") ||
+    scenario.category.includes("淡季");
 
   const hasIdentity =
     /深圳|广州|杭州|宁波|佛山|东莞|义乌|厦门|泉州|公司|团队|店铺|美亚|亚马逊|月销|日出|类目|家居|年/.test(
@@ -1101,18 +1104,24 @@ export function demoReviewReport(params: {
 
   const firstUser = userMessages[0]?.content || "开场未发言";
   const lastUser = userMessages[userMessages.length - 1]?.content || firstUser;
-  const firstOpp =
-    opponentMessages[opponentMessages.length - 2] || opponentMessages[0];
-  const lastOpp = opponentMessages[opponentMessages.length - 1];
+  const firstUserTurn = userMessages[0]?.turnIndex ?? 1;
+  const lastUserTurn = userMessages[userMessages.length - 1]?.turnIndex ?? firstUserTurn;
+  const firstTurnOpp =
+    opponentMessages.find((m) => m.turnIndex === firstUserTurn) ||
+    opponentMessages[0];
+  const lastTurnOpp =
+    opponentMessages.find((m) => m.turnIndex === lastUserTurn) ||
+    opponentMessages[opponentMessages.length - 1];
   const mainKeyQ = scenario.keyQuestions[0] || "核心交付与合规条款";
 
   const highlights: ReviewMoment[] = [
     {
-      turnIndex: userMessages[0]?.turnIndex || 1,
+      turnIndex: firstUserTurn,
       userQuote: firstUser,
-      opponentReply: lastOpp?.content || "对方还在观望，要求先确认合作背景。",
+      opponentReply:
+        firstTurnOpp?.content || "对方还在观望，要求先确认合作背景。",
       innerMonologue:
-        lastOpp?.innerMonologue ||
+        firstTurnOpp?.innerMonologue ||
         "买家切入点比较实在，不像纯来白嫖图纸的，先看他后面怎么谈。",
       analysis: didProbe
         ? "开局直接点出了关键风险项，没有被对方牵着绕圈子。"
@@ -1124,12 +1133,12 @@ export function demoReviewReport(params: {
 
   const mistakes: ReviewMoment[] = [
     {
-      turnIndex: userMessages[userMessages.length - 1]?.turnIndex || 1,
+      turnIndex: lastUserTurn,
       userQuote: lastUser,
       opponentReply:
-        firstOpp?.content || "起订量是公司死规定，你先报下体量吧。",
+        lastTurnOpp?.content || "起订量是公司死规定，你先报下体量吧。",
       innerMonologue:
-        firstOpp?.innerMonologue ||
+        lastTurnOpp?.innerMonologue ||
         "先用起订量试探他，没摸清体量之前先不透露真实底线。",
       analysis:
         "对方打太极转移话题时，还可以加上具体截止时间和要看的文件凭证，别让对方用口头保证搪塞过去。",

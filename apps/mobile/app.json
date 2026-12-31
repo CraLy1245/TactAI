@@ -1,24 +1,24 @@
 {
   "expo": {
-    "name": "DealForge Mobile",
-    "slug": "dealforge-mobile",
-    "version": "1.0.0",
+    "name": "TactAI",
+    "slug": "tactai",
+    "version": "1.1.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
-    "scheme": "dealforge",
+    "scheme": "tactai",
     "userInterfaceStyle": "dark",
     "ios": {
-      "bundleIdentifier": "com.dealforge.mobile",
+      "bundleIdentifier": "com.tactai.mobile",
       "supportsTablet": true,
       "infoPlist": {
         "NSPhotoLibraryUsageDescription": "用于从相册导入微信聊天截图，分析谈判局势并生成练习场景。"
       }
     },
     "android": {
-      "package": "com.dealforge.mobile",
-      "versionCode": 10000,
+      "package": "com.tactai.mobile",
+      "versionCode": 10100,
       "adaptiveIcon": {
-        "backgroundColor": "#111111",
+        "backgroundColor": "#080A09",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
         "backgroundImage": "./assets/images/android-icon-background.png",
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
@@ -40,13 +40,13 @@
         {
           "image": "./assets/images/splash-icon.png",
           "resizeMode": "contain",
-          "backgroundColor": "#111111"
+          "backgroundColor": "#080A09"
         }
       ],
       [
         "expo-image-picker",
         {
-          "photosPermission": "允许 DealForge 访问相册以选择 1 到 5 张微信聊天截图进行谈判分析。"
+          "photosPermission": "允许 TactAI 访问相册以选择 1 到 5 张微信聊天截图进行谈判分析。"
         }
       ]
     ],

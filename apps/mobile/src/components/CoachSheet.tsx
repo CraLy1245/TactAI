@@ -16,6 +16,7 @@ import {
   Text,
   View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { theme } from "../theme";
 import type { DraftCheckResult } from "../types";
 
@@ -40,6 +41,7 @@ export function CoachSheet({
   onApplyText,
   onCopyText,
 }: CoachSheetProps) {
+  const insets = useSafeAreaInsets();
   const riskMeta =
     result?.riskLevel === "high"
       ? { label: "风险较高", color: theme.colors.danger, bg: theme.colors.dangerMuted }
@@ -55,7 +57,13 @@ export function CoachSheet({
       onRequestClose={onClose}
     >
       <Pressable style={styles.backdrop} onPress={onClose}>
-        <Pressable style={styles.sheet} onPress={(e) => e.stopPropagation()}>
+        <Pressable
+          style={[
+            styles.sheet,
+            { paddingBottom: Math.max(insets.bottom, 16) + 6 },
+          ]}
+          onPress={(e) => e.stopPropagation()}
+        >
           <View style={styles.handle} />
           <View style={styles.header}>
             <View style={styles.titleRow}>

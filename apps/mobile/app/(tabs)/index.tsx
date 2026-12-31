@@ -1,17 +1,17 @@
-import { router, useFocusEffect, useNavigation } from "expo-router";
+import { router, useFocusEffect } from "expo-router";
 import {
   Camera,
   ChevronRight,
   Flame,
   MessageSquarePlus,
   Play,
-  Plus,
   RefreshCw,
   ShieldAlert,
   Shuffle,
+  SlidersHorizontal,
   Trash2,
 } from "lucide-react-native";
-import React, { useCallback, useLayoutEffect, useState } from "react";
+import React, { useCallback, useState } from "react";
 import {
   ActivityIndicator,
   Pressable,
@@ -21,14 +21,23 @@ import {
   Text,
   View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api } from "../../src/api/client";
 import { ConfirmModal } from "../../src/components/ConfirmModal";
+import { SegmentedControl } from "../../src/components/SegmentedControl";
 import { useAppSettings } from "../../src/context/AppSettingsContext";
-import { getDifficultyBadgeStyle, theme } from "../../src/theme";
+import { isGeminiConfigured } from "../../src/engine/aiEngine";
+import {
+  getDifficultyBadgeStyle,
+  theme,
+  useCompactLayout,
+} from "../../src/theme";
 import type { Scenario, ScenarioDraft } from "../../src/types";
 import { triggerHaptic } from "../../src/utils/native";
 
-const RANDOM_DIFFICULTIES = ["随机", "进阶", "高压", "地狱级"];
+type LobbyTab = "quick" | "saved";
+
+const RANDOM_DIFFICULTIES = ["随机", "进阶", "高压", "地狱级"] as const;
 const SOURCE_FILTERS = [
   { key: "全部", label: "全部" },
   { key: "random", label: "随机" },
@@ -44,9 +53,17 @@ function getSourceLabel(source: string): string {
 }
 
 export default function ScenariosScreen() {
-  const navigation = useNavigation();
-  const { sellerProfile, showToast } = useAppSettings();
+  const insets = useSafeAreaInsets();
+  const { padX, cardPad, gap, btnHeight, isShort } = useCompactLayout();
+  const {
+    aiConfig,
+    sellerProfile,
+    storageStats,
+    refreshStorageStats,
+    showToast,
+  } = useAppSettings();
 
+  const [subTab, setSubTab] = useState<LobbyTab>("quick");
   const [scenarios, setScenarios] = useState<Scenario[]>([]);
   const [sourceFilter, setSourceFilter] = useState("全部");
   const [loading, setLoading] = useState(true);
@@ -55,7 +72,8 @@ export default function ScenariosScreen() {
   const [error, setError] = useState<string | null>(null);
 
   // Random scenario generator state
-  const [randomDiff, setRandomDiff] = useState("随机");
+  const [randomDiff, setRandomDiff] =
+    useState<(typeof RANDOM_DIFFICULTIES)[number]>("随机");
   const [rolling, setRolling] = useState(false);
   const [rolledDraft, setRolledDraft] = useState<ScenarioDraft | null>(null);
   const [rolledHistory, setRolledHistory] = useState<string[]>([]);
@@ -64,24 +82,15 @@ export default function ScenariosScreen() {
   // Delete confirm modal
   const [deleteTarget, setDeleteTarget] = useState<Scenario | null>(null);
 
-  useLayoutEffect(() => {
-    navigation.setOptions({
-      headerRight: () => (
-        <Pressable
-          onPress={() => router.push("/scenario-builder")}
-          style={styles.headerAddBtn}
-          accessibilityLabel="对话定制场景"
-        >
-          <Plus size={20} color={theme.colors.textPrimary} />
-        </Pressable>
-      ),
-    });
-  }, [navigation]);
+  const hasApiKey = isGeminiConfigured(aiConfig);
 
   const loadScenarios = useCallback(async () => {
     try {
       setError(null);
-      const data = await api.getScenarios();
+      const [data] = await Promise.all([
+        api.getScenarios(),
+        refreshStorageStats(),
+      ]);
       setScenarios(data.scenarios);
     } catch (err) {
       setError(err instanceof Error ? err.message : "读取本地场景失败");
@@ -89,7 +98,7 @@ export default function ScenariosScreen() {
       setLoading(false);
       setRefreshing(false);
     }
-  }, []);
+  }, [refreshStorageStats]);
 
   useFocusEffect(
     useCallback(() => {
@@ -131,6 +140,7 @@ export default function ScenariosScreen() {
         opponentName: rolledDraft.opponentName,
         opponentRole: rolledDraft.opponentRole,
         opponentCompany: rolledDraft.opponentCompany,
+        opponentAvatar: rolledDraft.opponentAvatar,
         persona: rolledDraft.persona,
         dealContext: rolledDraft.dealContext,
         hiddenTraps: rolledDraft.hiddenTraps,
@@ -147,6 +157,7 @@ export default function ScenariosScreen() {
         mode: "training",
         sellerProfile,
       });
+      await refreshStorageStats();
       router.push(`/chat/${session.id}`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : "创建会话失败", "error");
@@ -163,6 +174,7 @@ export default function ScenariosScreen() {
         mode: "training",
         sellerProfile,
       });
+      await refreshStorageStats();
       router.push(`/chat/${session.id}`);
     } catch (err) {
       showToast(
@@ -200,317 +212,490 @@ export default function ScenariosScreen() {
     : null;
 
   return (
-    <ScrollView
-      style={styles.container}
-      contentContainerStyle={styles.content}
-      refreshControl={
-        <RefreshControl
-          refreshing={refreshing}
-          onRefresh={() => {
-            setRefreshing(true);
-            loadScenarios();
-          }}
-          tintColor={theme.colors.primary}
-        />
-      }
-    >
-      {/* Card 1: Random Scenario Generator */}
-      <View style={styles.randomCard}>
-        <View style={styles.cardTopRow}>
-          <View style={styles.randomIconWrap}>
-            <Shuffle size={20} color={theme.colors.primary} />
+    <View style={styles.screen}>
+      {/* Single-Row Numa-style Header */}
+      <View
+        style={[
+          styles.header,
+          {
+            paddingTop: Math.max(insets.top, 10) + (isShort ? 2 : 6),
+            paddingHorizontal: padX,
+          },
+        ]}
+      >
+        <View style={styles.brandCol}>
+          <View style={styles.brandRow}>
+            <Text style={styles.brandTitle}>TactAI</Text>
+            <View
+              style={[
+                styles.brandDot,
+                {
+                  backgroundColor: hasApiKey
+                    ? theme.colors.primary
+                    : theme.colors.gold,
+                },
+              ]}
+            />
           </View>
-          <View style={styles.cardTopText}>
-            <Text style={styles.randomTitle}>随机场景</Text>
-            <Text style={styles.randomSub}>
-              不固定剧本，每次随机生成工厂地区、品类和谈判矛盾
-            </Text>
-          </View>
+          <Text style={styles.brandSub} numberOfLines={1}>
+            {hasApiKey
+              ? `在线 Gemini · 已保存 ${scenarios.length} 场景`
+              : aiConfig.allowDemoFallback
+                ? "本地演示模式 · 点右侧配密钥"
+                : "未填密钥 · 请前往模型页配置"}
+          </Text>
         </View>
 
-        <View style={styles.diffChipRow}>
-          {RANDOM_DIFFICULTIES.map((d) => {
-            const active = randomDiff === d;
-            return (
-              <Pressable
-                key={d}
-                style={[styles.diffChip, active && styles.diffChipActive]}
-                onPress={() => setRandomDiff(d)}
-              >
-                <Text
-                  style={[
-                    styles.diffChipText,
-                    active && styles.diffChipTextActive,
-                  ]}
-                >
-                  {d}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
-
-        {!rolledDraft ? (
-          <Pressable
-            style={[styles.primaryBtn, rolling && { opacity: 0.7 }]}
-            disabled={rolling}
-            onPress={handleRollRandom}
-          >
-            {rolling ? (
-              <ActivityIndicator size="small" color="#FFFFFF" />
-            ) : (
-              <>
-                <Shuffle size={14} color="#FFFFFF" />
-                <Text style={styles.primaryBtnText}>随机生成场景</Text>
-              </>
-            )}
-          </Pressable>
-        ) : rolledDiffStyle ? (
-          <View style={styles.rolledBox}>
-            <View style={styles.titleRow}>
-              <View
-                style={[
-                  styles.diffBadge,
-                  {
-                    backgroundColor: rolledDiffStyle.bg,
-                    borderColor: rolledDiffStyle.border,
-                  },
-                ]}
-              >
-                {rolledDraft.difficulty.includes("地狱") ? (
-                  <Flame size={10} color={rolledDiffStyle.text} />
-                ) : null}
-                <Text
-                  style={[styles.diffText, { color: rolledDiffStyle.text }]}
-                >
-                  {rolledDraft.difficulty}
-                </Text>
-              </View>
-              <Text style={styles.categoryText} numberOfLines={1}>
-                {rolledDraft.category}
-              </Text>
-            </View>
-            <Text style={styles.rolledTitle}>{rolledDraft.title}</Text>
-            <Text style={styles.opponentLine}>
-              {rolledDraft.opponentName}，{rolledDraft.opponentRole}，
-              {rolledDraft.opponentCompany}
-            </Text>
-            <Text style={styles.cardDesc}>{rolledDraft.description}</Text>
-
-            <View style={styles.rolledActions}>
-              <Pressable
-                style={[styles.rerollBtn, rolling && { opacity: 0.7 }]}
-                disabled={rolling}
-                onPress={handleRollRandom}
-              >
-                {rolling ? (
-                  <ActivityIndicator size="small" color={theme.colors.textPrimary} />
-                ) : (
-                  <>
-                    <RefreshCw size={13} color={theme.colors.textPrimary} />
-                    <Text style={styles.rerollText}>换一个</Text>
-                  </>
-                )}
-              </Pressable>
-              <Pressable
-                style={[styles.startRolledBtn, startingRolled && { opacity: 0.7 }]}
-                disabled={startingRolled}
-                onPress={handleStartRolled}
-              >
-                {startingRolled ? (
-                  <ActivityIndicator size="small" color="#FFFFFF" />
-                ) : (
-                  <>
-                    <Play size={14} color="#FFFFFF" fill="#FFFFFF" />
-                    <Text style={styles.primaryBtnText}>开始实战</Text>
-                  </>
-                )}
-              </Pressable>
-            </View>
-          </View>
-        ) : null}
+        <Pressable
+          style={({ pressed }) => [styles.modePill, pressed && styles.pressed]}
+          onPress={() =>
+            router.push({
+              pathname: "/(tabs)/playbook",
+              params: { tab: "ai" },
+            })
+          }
+          accessibilityLabel="打开模型与密钥设置"
+        >
+          <View
+            style={[
+              styles.modePillDot,
+              {
+                backgroundColor: hasApiKey
+                  ? theme.colors.primary
+                  : theme.colors.gold,
+              },
+            ]}
+          />
+          <Text style={styles.modePillText}>
+            {hasApiKey ? "Gemini" : "演示"}
+          </Text>
+          <SlidersHorizontal size={13} color={theme.colors.textSecondary} />
+        </Pressable>
       </View>
 
-      {/* Card 2: Conversational Scenario Builder */}
-      <Pressable
-        style={({ pressed }) => [styles.builderCard, pressed && styles.pressed]}
-        onPress={() => router.push("/scenario-builder")}
-      >
-        <View style={styles.builderIconWrap}>
-          <MessageSquarePlus size={20} color={theme.colors.info} />
-        </View>
-        <View style={styles.builderMid}>
-          <Text style={styles.builderTitle}>对话定制场景</Text>
-          <Text style={styles.builderDesc}>
-            聊一两句说明产品、报价、起订量和对方难缠的点，自动搭出专属对手
-          </Text>
-        </View>
-        <ChevronRight size={18} color={theme.colors.textSecondary} />
-      </Pressable>
-
-      {/* Card 3: WeChat Screenshot Import */}
-      <Pressable
-        style={({ pressed }) => [styles.heroCard, pressed && styles.pressed]}
-        onPress={() => router.push("/screenshot-import")}
-      >
-        <View style={styles.heroIconWrap}>
-          <Camera size={20} color={theme.colors.gold} />
-        </View>
-        <View style={styles.builderMid}>
-          <Text style={styles.builderTitle}>导入微信截图</Text>
-          <Text style={styles.heroDesc}>
-            选 1 到 5 张聊天截图，给出下一句回复或还原真实对手继续练
-          </Text>
-        </View>
-        <ChevronRight size={18} color={theme.colors.gold} />
-      </Pressable>
-
-      {/* Saved user scenarios section */}
-      <View style={styles.sectionHeader}>
-        <Text style={styles.sectionTitle}>我的场景</Text>
-        <Text style={styles.sectionCount}>{visibleScenarios.length} 个</Text>
+      {/* Segmented Feature Switcher */}
+      <View style={{ paddingHorizontal: padX, paddingBottom: 8 }}>
+        <SegmentedControl<LobbyTab>
+          value={subTab}
+          onChange={setSubTab}
+          items={[
+            { id: "quick", label: "快速开局" },
+            { id: "saved", label: "我的场景", badge: scenarios.length },
+          ]}
+        />
       </View>
 
       <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.filterRow}
+        style={styles.flex}
+        contentContainerStyle={[
+          styles.content,
+          { paddingHorizontal: padX, gap },
+        ]}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => {
+              setRefreshing(true);
+              loadScenarios();
+            }}
+            tintColor={theme.colors.primary}
+          />
+        }
       >
-        {SOURCE_FILTERS.map((f) => {
-          const active = sourceFilter === f.key;
-          return (
-            <Pressable
-              key={f.key}
-              style={[styles.filterPill, active && styles.filterPillActive]}
-              onPress={() => setSourceFilter(f.key)}
-            >
-              <Text
-                style={[styles.filterText, active && styles.filterTextActive]}
-              >
-                {f.label}
-              </Text>
-            </Pressable>
-          );
-        })}
-      </ScrollView>
+        {subTab === "quick" ? (
+          <>
+            {/* 1x4 Compact KPI Strip (modeled on Numa TrainView) */}
+            <View style={styles.kpiStrip}>
+              <View style={styles.kpiCell}>
+                <Text style={styles.kpiLabel}>场景数</Text>
+                <Text style={styles.kpiVal}>{storageStats.scenarios}</Text>
+              </View>
+              <View style={styles.kpiDivider} />
+              <View style={styles.kpiCell}>
+                <Text style={styles.kpiLabel}>实战场次</Text>
+                <Text style={styles.kpiVal}>{storageStats.sessions}</Text>
+              </View>
+              <View style={styles.kpiDivider} />
+              <View style={styles.kpiCell}>
+                <Text style={styles.kpiLabel}>已完成复盘</Text>
+                <Text style={[styles.kpiVal, { color: theme.colors.primary }]}>
+                  {storageStats.reports}
+                </Text>
+              </View>
+              <View style={styles.kpiDivider} />
+              <View style={styles.kpiCell}>
+                <Text style={styles.kpiLabel}>话术收藏</Text>
+                <Text style={[styles.kpiVal, { color: theme.colors.gold }]}>
+                  {storageStats.playbook}
+                </Text>
+              </View>
+            </View>
 
-      {loading ? (
-        <View style={styles.centerBox}>
-          <ActivityIndicator color={theme.colors.primary} />
-          <Text style={styles.mutedText}>正在加载场景...</Text>
-        </View>
-      ) : error ? (
-        <View style={styles.errorCard}>
-          <ShieldAlert size={20} color={theme.colors.danger} />
-          <Text style={styles.errorTitle}>读取本地场景失败</Text>
-          <Text style={styles.errorDesc}>
-            {error}。请点击重试。
-          </Text>
-          <Pressable style={styles.retryBtn} onPress={loadScenarios}>
-            <Text style={styles.retryText}>重试</Text>
-          </Pressable>
-        </View>
-      ) : visibleScenarios.length === 0 ? (
-        <View style={styles.emptyCard}>
-          <Text style={styles.emptyTitle}>还没有保存的场景</Text>
-          <Text style={styles.emptyDesc}>
-            可以从上方随机生成一局，或通过对话定制你的真实谈判场景。
-          </Text>
-        </View>
-      ) : (
-        visibleScenarios.map((scenario) => {
-          const diff = getDifficultyBadgeStyle(scenario.difficulty);
-          const isStarting = startingId === scenario.id;
-
-          return (
-            <View key={scenario.id} style={styles.card}>
-              <View style={styles.cardHeader}>
-                <View style={styles.avatar}>
-                  <Text style={styles.avatarText}>{scenario.opponentAvatar}</Text>
+            {/* Hero Random Scenario Generator Card */}
+            <View style={[styles.heroCard, { padding: cardPad, gap: isShort ? 8 : 11 }]}>
+              <View style={styles.heroTopRow}>
+                <View style={styles.heroIconWrap}>
+                  <Shuffle size={18} color={theme.colors.primary} />
                 </View>
-                <View style={styles.cardMeta}>
+                <View style={styles.heroTopText}>
+                  <Text style={styles.heroTitle}>随机场景开练</Text>
+                  <Text style={styles.heroSub}>
+                    每次随机生成地区、品类、底牌与谈判冲突
+                  </Text>
+                </View>
+              </View>
+
+              <SegmentedControl
+                size="sm"
+                value={randomDiff}
+                onChange={setRandomDiff}
+                items={RANDOM_DIFFICULTIES.map((d) => ({ id: d, label: d }))}
+              />
+
+              {!rolledDraft ? (
+                <Pressable
+                  style={({ pressed }) => [
+                    styles.primaryBtn,
+                    { height: btnHeight },
+                    pressed && styles.pressed,
+                    rolling && { opacity: 0.7 },
+                  ]}
+                  disabled={rolling}
+                  onPress={handleRollRandom}
+                >
+                  {rolling ? (
+                    <ActivityIndicator size="small" color="#FFFFFF" />
+                  ) : (
+                    <>
+                      <Shuffle size={15} color="#FFFFFF" />
+                      <Text style={styles.primaryBtnText}>随机生成场景</Text>
+                    </>
+                  )}
+                </Pressable>
+              ) : rolledDiffStyle ? (
+                <View style={styles.rolledBox}>
                   <View style={styles.titleRow}>
                     <View
                       style={[
                         styles.diffBadge,
-                        { backgroundColor: diff.bg, borderColor: diff.border },
+                        {
+                          backgroundColor: rolledDiffStyle.bg,
+                          borderColor: rolledDiffStyle.border,
+                        },
                       ]}
                     >
-                      {scenario.difficulty.includes("地狱") ? (
-                        <Flame size={10} color={diff.text} />
+                      {rolledDraft.difficulty.includes("地狱") ? (
+                        <Flame size={10} color={rolledDiffStyle.text} />
                       ) : null}
-                      <Text style={[styles.diffText, { color: diff.text }]}>
-                        {scenario.difficulty}
+                      <Text
+                        style={[styles.diffText, { color: rolledDiffStyle.text }]}
+                      >
+                        {rolledDraft.difficulty}
                       </Text>
                     </View>
-                    <View style={styles.sourceBadge}>
-                      <Text style={styles.sourceText}>
-                        {getSourceLabel(scenario.source)}
-                      </Text>
-                    </View>
+                    <Text style={styles.categoryText} numberOfLines={1}>
+                      {rolledDraft.category}
+                    </Text>
                   </View>
-                  <Text style={styles.cardTitle} numberOfLines={1}>
-                    {scenario.title}
+                  <Text style={styles.rolledTitle}>{rolledDraft.title}</Text>
+                  <Text style={styles.opponentLine}>
+                    {rolledDraft.opponentName}，{rolledDraft.opponentRole}，
+                    {rolledDraft.opponentCompany}
                   </Text>
-                  <Text style={styles.opponentLine} numberOfLines={1}>
-                    {scenario.opponentName}，{scenario.opponentRole}，
-                    {scenario.opponentCompany}
+                  <Text style={styles.cardDesc} numberOfLines={3}>
+                    {rolledDraft.description}
                   </Text>
-                </View>
-                <Pressable
-                  onPress={() => setDeleteTarget(scenario)}
-                  hitSlop={8}
-                  accessibilityLabel="删除场景"
-                >
-                  <Trash2 size={16} color={theme.colors.textTertiary} />
-                </Pressable>
-              </View>
 
-              <Text style={styles.cardDesc}>{scenario.description}</Text>
+                  <View style={styles.rolledActions}>
+                    <Pressable
+                      style={({ pressed }) => [
+                        styles.rerollBtn,
+                        pressed && styles.pressed,
+                        rolling && { opacity: 0.7 },
+                      ]}
+                      disabled={rolling}
+                      onPress={handleRollRandom}
+                    >
+                      {rolling ? (
+                        <ActivityIndicator
+                          size="small"
+                          color={theme.colors.textPrimary}
+                        />
+                      ) : (
+                        <>
+                          <RefreshCw size={13} color={theme.colors.textPrimary} />
+                          <Text style={styles.rerollText}>换一个</Text>
+                        </>
+                      )}
+                    </Pressable>
+                    <Pressable
+                      style={({ pressed }) => [
+                        styles.startRolledBtn,
+                        pressed && styles.pressed,
+                        startingRolled && { opacity: 0.7 },
+                      ]}
+                      disabled={startingRolled}
+                      onPress={handleStartRolled}
+                    >
+                      {startingRolled ? (
+                        <ActivityIndicator size="small" color="#FFFFFF" />
+                      ) : (
+                        <>
+                          <Play size={14} color="#FFFFFF" fill="#FFFFFF" />
+                          <Text style={styles.primaryBtnText}>开始实战</Text>
+                        </>
+                      )}
+                    </Pressable>
+                  </View>
+                </View>
+              ) : null}
+            </View>
 
-              <View style={styles.metricsRow}>
-                <View style={styles.metricChip}>
-                  <Text style={styles.metricLabel}>信任</Text>
-                  <Text style={styles.metricVal}>{scenario.initialTrust}</Text>
+            {/* 2-Column Compact Action Grid */}
+            <View style={styles.actionGrid}>
+              <Pressable
+                style={({ pressed }) => [
+                  styles.gridCard,
+                  { padding: cardPad },
+                  pressed && styles.pressed,
+                ]}
+                onPress={() => router.push("/scenario-builder")}
+              >
+                <View style={styles.gridTop}>
+                  <View style={styles.blueIconWrap}>
+                    <MessageSquarePlus size={18} color={theme.colors.info} />
+                  </View>
+                  <ChevronRight size={16} color={theme.colors.textTertiary} />
                 </View>
-                <View style={styles.metricChip}>
-                  <Text style={styles.metricLabel}>防备</Text>
-                  <Text style={[styles.metricVal, { color: theme.colors.danger }]}>
-                    {scenario.initialGuard}
-                  </Text>
-                </View>
-                <View style={styles.metricChip}>
-                  <Text style={styles.metricLabel}>让步</Text>
-                  <Text style={styles.metricVal}>{scenario.initialConcession}</Text>
-                </View>
-                <View style={styles.metricChip}>
-                  <Text style={styles.metricLabel}>紧迫</Text>
-                  <Text style={styles.metricVal}>{scenario.initialUrgency}</Text>
-                </View>
-              </View>
+                <Text style={styles.gridTitle}>对话定制</Text>
+                <Text style={styles.gridSub} numberOfLines={2}>
+                  聊一两句说明产品与冲突，生成专属对手
+                </Text>
+              </Pressable>
 
               <Pressable
                 style={({ pressed }) => [
-                  styles.startBtn,
+                  styles.gridCard,
+                  { padding: cardPad },
                   pressed && styles.pressed,
-                  isStarting && { opacity: 0.7 },
                 ]}
-                disabled={isStarting}
-                onPress={() => handleStartSaved(scenario)}
+                onPress={() => router.push("/screenshot-import")}
               >
-                {isStarting ? (
-                  <ActivityIndicator size="small" color="#FFFFFF" />
-                ) : (
-                  <>
-                    <Play size={14} color="#FFFFFF" fill="#FFFFFF" />
-                    <Text style={styles.primaryBtnText}>开始实战</Text>
-                  </>
-                )}
+                <View style={styles.gridTop}>
+                  <View style={styles.goldIconWrap}>
+                    <Camera size={18} color={theme.colors.gold} />
+                  </View>
+                  <ChevronRight size={16} color={theme.colors.textTertiary} />
+                </View>
+                <Text style={styles.gridTitle}>微信截图</Text>
+                <Text style={styles.gridSub} numberOfLines={2}>
+                  导入聊天截图分析意图或还原真实对手
+                </Text>
               </Pressable>
             </View>
-          );
-        })
-      )}
+
+            {/* Compact Recent Saved Preview Link */}
+            {scenarios.length > 0 ? (
+              <Pressable
+                style={({ pressed }) => [
+                  styles.recentStrip,
+                  pressed && styles.pressed,
+                ]}
+                onPress={() => setSubTab("saved")}
+              >
+                <View style={styles.recentLeft}>
+                  <Text style={styles.recentLabel}>最近保存</Text>
+                  <Text style={styles.recentTitle} numberOfLines={1}>
+                    {scenarios[0].title}
+                  </Text>
+                </View>
+                <View style={styles.recentRight}>
+                  <Text style={styles.recentLink}>全部 {scenarios.length}</Text>
+                  <ChevronRight size={14} color={theme.colors.primary} />
+                </View>
+              </Pressable>
+            ) : null}
+          </>
+        ) : (
+          <>
+            <View style={styles.savedToolbar}>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.filterRow}
+              >
+                {SOURCE_FILTERS.map((f) => {
+                  const active = sourceFilter === f.key;
+                  return (
+                    <Pressable
+                      key={f.key}
+                      style={[
+                        styles.filterPill,
+                        active && styles.filterPillActive,
+                      ]}
+                      onPress={() => setSourceFilter(f.key)}
+                    >
+                      <Text
+                        style={[
+                          styles.filterText,
+                          active && styles.filterTextActive,
+                        ]}
+                      >
+                        {f.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            </View>
+
+            {loading ? (
+              <View style={styles.centerBox}>
+                <ActivityIndicator color={theme.colors.primary} />
+                <Text style={styles.mutedText}>正在加载场景...</Text>
+              </View>
+            ) : error ? (
+              <View style={styles.errorCard}>
+                <ShieldAlert size={20} color={theme.colors.danger} />
+                <Text style={styles.errorTitle}>读取本地场景失败</Text>
+                <Text style={styles.errorDesc}>{error}。请点击重试。</Text>
+                <Pressable style={styles.retryBtn} onPress={loadScenarios}>
+                  <Text style={styles.retryText}>重试</Text>
+                </Pressable>
+              </View>
+            ) : visibleScenarios.length === 0 ? (
+              <View style={styles.emptyCard}>
+                <Text style={styles.emptyTitle}>暂无匹配的场景</Text>
+                <Text style={styles.emptyDesc}>
+                  去快速开局随机生成一局，或通过对话定制和微信截图保存场景。
+                </Text>
+                <Pressable
+                  style={styles.emptyBtn}
+                  onPress={() => setSubTab("quick")}
+                >
+                  <Text style={styles.emptyBtnText}>前往快速开局</Text>
+                </Pressable>
+              </View>
+            ) : (
+              visibleScenarios.map((scenario) => {
+                const diff = getDifficultyBadgeStyle(scenario.difficulty);
+                const isStarting = startingId === scenario.id;
+
+                return (
+                  <View
+                    key={scenario.id}
+                    style={[styles.card, { padding: cardPad }]}
+                  >
+                    <View style={styles.cardHeader}>
+                      <View style={styles.avatar}>
+                        <Text style={styles.avatarText}>
+                          {scenario.opponentAvatar}
+                        </Text>
+                      </View>
+                      <View style={styles.cardMeta}>
+                        <View style={styles.titleRow}>
+                          <View
+                            style={[
+                              styles.diffBadge,
+                              {
+                                backgroundColor: diff.bg,
+                                borderColor: diff.border,
+                              },
+                            ]}
+                          >
+                            {scenario.difficulty.includes("地狱") ? (
+                              <Flame size={10} color={diff.text} />
+                            ) : null}
+                            <Text style={[styles.diffText, { color: diff.text }]}>
+                              {scenario.difficulty}
+                            </Text>
+                          </View>
+                          <View style={styles.sourceBadge}>
+                            <Text style={styles.sourceText}>
+                              {getSourceLabel(scenario.source)}
+                            </Text>
+                          </View>
+                        </View>
+                        <Text style={styles.cardTitle} numberOfLines={1}>
+                          {scenario.title}
+                        </Text>
+                        <Text style={styles.opponentLine} numberOfLines={1}>
+                          {scenario.opponentName}，{scenario.opponentRole}，
+                          {scenario.opponentCompany}
+                        </Text>
+                      </View>
+                      <Pressable
+                        onPress={() => setDeleteTarget(scenario)}
+                        hitSlop={10}
+                        accessibilityLabel="删除场景"
+                      >
+                        <Trash2 size={16} color={theme.colors.textTertiary} />
+                      </Pressable>
+                    </View>
+
+                    <Text style={styles.cardDesc} numberOfLines={3}>
+                      {scenario.description}
+                    </Text>
+
+                    <View style={styles.metricsRow}>
+                      <View style={styles.metricChip}>
+                        <Text style={styles.metricLabel}>信任</Text>
+                        <Text style={styles.metricVal}>
+                          {scenario.initialTrust}
+                        </Text>
+                      </View>
+                      <View style={styles.metricChip}>
+                        <Text style={styles.metricLabel}>防备</Text>
+                        <Text
+                          style={[
+                            styles.metricVal,
+                            { color: theme.colors.danger },
+                          ]}
+                        >
+                          {scenario.initialGuard}
+                        </Text>
+                      </View>
+                      <View style={styles.metricChip}>
+                        <Text style={styles.metricLabel}>让步</Text>
+                        <Text style={styles.metricVal}>
+                          {scenario.initialConcession}
+                        </Text>
+                      </View>
+                      <View style={styles.metricChip}>
+                        <Text style={styles.metricLabel}>紧迫</Text>
+                        <Text style={styles.metricVal}>
+                          {scenario.initialUrgency}
+                        </Text>
+                      </View>
+                    </View>
+
+                    <Pressable
+                      style={({ pressed }) => [
+                        styles.startBtn,
+                        { height: Math.max(38, btnHeight - 2) },
+                        pressed && styles.pressed,
+                        isStarting && { opacity: 0.7 },
+                      ]}
+                      disabled={isStarting}
+                      onPress={() => handleStartSaved(scenario)}
+                    >
+                      {isStarting ? (
+                        <ActivityIndicator size="small" color="#FFFFFF" />
+                      ) : (
+                        <>
+                          <Play size={14} color="#FFFFFF" fill="#FFFFFF" />
+                          <Text style={styles.primaryBtnText}>开始实战</Text>
+                        </>
+                      )}
+                    </Pressable>
+                  </View>
+                );
+              })
+            )}
+          </>
+        )}
+      </ScrollView>
 
       <ConfirmModal
         visible={Boolean(deleteTarget)}
@@ -521,87 +706,136 @@ export default function ScenariosScreen() {
         onCancel={() => setDeleteTarget(null)}
         onConfirm={handleConfirmDelete}
       />
-    </ScrollView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
+  screen: {
     flex: 1,
     backgroundColor: theme.colors.bg,
   },
-  content: {
-    padding: 16,
-    gap: 12,
-    paddingBottom: 28,
+  flex: {
+    flex: 1,
   },
-  headerAddBtn: {
-    marginRight: 14,
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: theme.colors.surfaceRaised,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  randomCard: {
-    backgroundColor: theme.colors.surface,
-    borderRadius: theme.radius.lg,
-    borderWidth: 1,
-    borderColor: "rgba(7, 193, 96, 0.35)",
-    padding: 14,
-    gap: 10,
-  },
-  cardTopRow: {
+  header: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 10,
+    justifyContent: "space-between",
+    paddingBottom: 10,
+    gap: 12,
   },
-  randomIconWrap: {
-    width: 40,
-    height: 40,
-    borderRadius: 10,
-    backgroundColor: theme.colors.primaryMuted,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  cardTopText: {
+  brandCol: {
     flex: 1,
     gap: 2,
   },
-  randomTitle: {
+  brandRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+  },
+  brandTitle: {
+    color: theme.colors.textPrimary,
+    fontSize: 21,
+    fontWeight: "800",
+    letterSpacing: -0.3,
+  },
+  brandDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+  },
+  brandSub: {
+    color: theme.colors.textSecondary,
+    fontSize: 12,
+  },
+  modePill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: theme.colors.surface,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    borderRadius: theme.radius.md,
+    paddingHorizontal: 10,
+    height: 34,
+  },
+  modePillDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  modePillText: {
+    color: theme.colors.textPrimary,
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  content: {
+    paddingBottom: 24,
+  },
+  kpiStrip: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: theme.colors.surface,
+    borderRadius: theme.radius.lg,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    paddingVertical: 10,
+  },
+  kpiCell: {
+    flex: 1,
+    alignItems: "center",
+    gap: 2,
+  },
+  kpiDivider: {
+    width: 1,
+    height: 24,
+    backgroundColor: theme.colors.border,
+  },
+  kpiLabel: {
+    color: theme.colors.textTertiary,
+    fontSize: 10,
+    fontWeight: "500",
+  },
+  kpiVal: {
     color: theme.colors.textPrimary,
     fontSize: 16,
     fontWeight: "800",
+    fontVariant: ["tabular-nums"],
   },
-  randomSub: {
-    color: theme.colors.textSecondary,
-    fontSize: 12,
-  },
-  diffChipRow: {
-    flexDirection: "row",
-    gap: 8,
-  },
-  diffChip: {
-    flex: 1,
-    alignItems: "center",
-    backgroundColor: theme.colors.bgElevated,
-    borderRadius: theme.radius.sm,
+  heroCard: {
+    backgroundColor: theme.colors.surfaceHero,
+    borderRadius: theme.radius.lg,
     borderWidth: 1,
-    borderColor: theme.colors.border,
-    paddingVertical: 6,
+    borderColor: theme.colors.borderLight,
   },
-  diffChipActive: {
+  heroTopRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  heroIconWrap: {
+    width: 38,
+    height: 38,
+    borderRadius: 11,
     backgroundColor: theme.colors.primaryMuted,
-    borderColor: theme.colors.primary,
+    borderWidth: 1,
+    borderColor: theme.colors.primaryBorder,
+    alignItems: "center",
+    justifyContent: "center",
   },
-  diffChipText: {
+  heroTopText: {
+    flex: 1,
+    gap: 2,
+  },
+  heroTitle: {
+    color: theme.colors.textPrimary,
+    fontSize: 16,
+    fontWeight: "700",
+  },
+  heroSub: {
     color: theme.colors.textSecondary,
     fontSize: 12,
-    fontWeight: "600",
-  },
-  diffChipTextActive: {
-    color: theme.colors.primary,
   },
   primaryBtn: {
     flexDirection: "row",
@@ -609,8 +843,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     gap: 6,
     backgroundColor: theme.colors.primary,
-    borderRadius: theme.radius.sm,
-    paddingVertical: 11,
+    borderRadius: theme.radius.md,
   },
   primaryBtnText: {
     color: "#FFFFFF",
@@ -643,9 +876,9 @@ const styles = StyleSheet.create({
     backgroundColor: theme.colors.surfaceRaised,
     borderWidth: 1,
     borderColor: theme.colors.borderLight,
-    borderRadius: theme.radius.sm,
+    borderRadius: theme.radius.md,
     paddingHorizontal: 14,
-    paddingVertical: 10,
+    height: 40,
   },
   rerollText: {
     color: theme.colors.textPrimary,
@@ -659,78 +892,99 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     gap: 6,
     backgroundColor: theme.colors.primary,
-    borderRadius: theme.radius.sm,
-    paddingVertical: 10,
-  },
-  builderCard: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-    backgroundColor: "#141A22",
-    borderRadius: theme.radius.lg,
-    borderWidth: 1,
-    borderColor: "rgba(76, 154, 255, 0.35)",
-    padding: 14,
-  },
-  builderIconWrap: {
-    width: 40,
+    borderRadius: theme.radius.md,
     height: 40,
-    borderRadius: 10,
-    backgroundColor: theme.colors.infoMuted,
-    alignItems: "center",
-    justifyContent: "center",
   },
-  builderMid: {
+  actionGrid: {
+    flexDirection: "row",
+    gap: 10,
+  },
+  gridCard: {
     flex: 1,
-    gap: 3,
-  },
-  builderTitle: {
-    color: theme.colors.textPrimary,
-    fontSize: 15,
-    fontWeight: "700",
-  },
-  builderDesc: {
-    color: "#B4C6DA",
-    fontSize: 12,
-    lineHeight: 17,
-  },
-  heroCard: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-    backgroundColor: "#1D1A12",
+    backgroundColor: theme.colors.surface,
     borderRadius: theme.radius.lg,
     borderWidth: 1,
-    borderColor: theme.colors.goldBorder,
-    padding: 14,
+    borderColor: theme.colors.border,
+    gap: 6,
   },
-  heroIconWrap: {
-    width: 40,
-    height: 40,
-    borderRadius: 10,
-    backgroundColor: theme.colors.goldMuted,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  heroDesc: {
-    color: "#CFC5A7",
-    fontSize: 12,
-    lineHeight: 17,
-  },
-  sectionHeader: {
+  gridTop: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    marginTop: 6,
+    marginBottom: 2,
   },
-  sectionTitle: {
+  blueIconWrap: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    backgroundColor: theme.colors.infoMuted,
+    borderWidth: 1,
+    borderColor: theme.colors.infoBorder,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  goldIconWrap: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    backgroundColor: theme.colors.goldMuted,
+    borderWidth: 1,
+    borderColor: theme.colors.goldBorder,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  gridTitle: {
     color: theme.colors.textPrimary,
-    fontSize: 15,
+    fontSize: 14.5,
     fontWeight: "700",
   },
-  sectionCount: {
+  gridSub: {
+    color: theme.colors.textSecondary,
+    fontSize: 11.5,
+    lineHeight: 16,
+  },
+  recentStrip: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    backgroundColor: theme.colors.surface,
+    borderRadius: theme.radius.md,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    paddingHorizontal: 13,
+    paddingVertical: 11,
+    gap: 10,
+  },
+  recentLeft: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  recentLabel: {
     color: theme.colors.textTertiary,
+    fontSize: 11,
+    fontWeight: "600",
+  },
+  recentTitle: {
+    flex: 1,
+    color: theme.colors.textPrimary,
+    fontSize: 13,
+    fontWeight: "600",
+  },
+  recentRight: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 2,
+  },
+  recentLink: {
+    color: theme.colors.primary,
     fontSize: 12,
+    fontWeight: "600",
+    fontVariant: ["tabular-nums"],
+  },
+  savedToolbar: {
+    marginBottom: 2,
   },
   filterRow: {
     gap: 8,
@@ -757,7 +1011,7 @@ const styles = StyleSheet.create({
     color: theme.colors.primary,
   },
   centerBox: {
-    paddingVertical: 30,
+    paddingVertical: 36,
     alignItems: "center",
     gap: 8,
   },
@@ -766,17 +1020,17 @@ const styles = StyleSheet.create({
     fontSize: 13,
   },
   emptyCard: {
-    backgroundColor: theme.colors.surface,
+    backgroundColor: theme.colors.surfaceHero,
     borderRadius: theme.radius.lg,
     borderWidth: 1,
     borderColor: theme.colors.border,
-    padding: 20,
+    padding: 24,
     alignItems: "center",
-    gap: 6,
+    gap: 8,
   },
   emptyTitle: {
     color: theme.colors.textPrimary,
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: "700",
   },
   emptyDesc: {
@@ -784,6 +1038,18 @@ const styles = StyleSheet.create({
     fontSize: 12,
     textAlign: "center",
     lineHeight: 18,
+  },
+  emptyBtn: {
+    marginTop: 4,
+    backgroundColor: theme.colors.primary,
+    borderRadius: theme.radius.md,
+    paddingHorizontal: 18,
+    paddingVertical: 9,
+  },
+  emptyBtnText: {
+    color: "#FFFFFF",
+    fontSize: 13,
+    fontWeight: "700",
   },
   errorCard: {
     backgroundColor: theme.colors.surface,
@@ -807,7 +1073,7 @@ const styles = StyleSheet.create({
   },
   retryBtn: {
     backgroundColor: theme.colors.primary,
-    borderRadius: theme.radius.sm,
+    borderRadius: theme.radius.md,
     paddingHorizontal: 18,
     paddingVertical: 8,
     marginTop: 4,
@@ -822,7 +1088,6 @@ const styles = StyleSheet.create({
     borderRadius: theme.radius.lg,
     borderWidth: 1,
     borderColor: theme.colors.border,
-    padding: 14,
     gap: 10,
   },
   cardHeader: {
@@ -831,18 +1096,18 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   avatar: {
-    width: 44,
-    height: 44,
-    borderRadius: 10,
-    backgroundColor: "#2C3531",
+    width: 42,
+    height: 42,
+    borderRadius: 11,
+    backgroundColor: "rgba(7, 193, 96, 0.12)",
     borderWidth: 1,
-    borderColor: "#3D4A44",
+    borderColor: theme.colors.primaryBorder,
     alignItems: "center",
     justifyContent: "center",
   },
   avatarText: {
     color: theme.colors.primary,
-    fontSize: 18,
+    fontSize: 17,
     fontWeight: "800",
   },
   cardMeta: {
@@ -858,7 +1123,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 3,
-    borderRadius: 4,
+    borderRadius: 5,
     borderWidth: 1,
     paddingHorizontal: 6,
     paddingVertical: 1,
@@ -869,7 +1134,7 @@ const styles = StyleSheet.create({
   },
   sourceBadge: {
     backgroundColor: theme.colors.surfaceRaised,
-    borderRadius: 4,
+    borderRadius: 5,
     paddingHorizontal: 6,
     paddingVertical: 1,
   },
@@ -885,7 +1150,7 @@ const styles = StyleSheet.create({
   },
   cardTitle: {
     color: theme.colors.textPrimary,
-    fontSize: 16,
+    fontSize: 15,
     fontWeight: "700",
   },
   opponentLine: {
@@ -893,7 +1158,7 @@ const styles = StyleSheet.create({
     fontSize: 11,
   },
   cardDesc: {
-    color: "#BDBDBD",
+    color: "#C4C4CC",
     fontSize: 12,
     lineHeight: 18,
   },
@@ -911,7 +1176,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 5,
     borderWidth: 1,
-    borderColor: "#262626",
+    borderColor: theme.colors.border,
   },
   metricLabel: {
     color: theme.colors.textTertiary,
@@ -921,6 +1186,7 @@ const styles = StyleSheet.create({
     color: theme.colors.textPrimary,
     fontSize: 11,
     fontWeight: "700",
+    fontVariant: ["tabular-nums"],
   },
   startBtn: {
     flexDirection: "row",
@@ -928,10 +1194,9 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     gap: 6,
     backgroundColor: theme.colors.primary,
-    borderRadius: theme.radius.sm,
-    paddingVertical: 10,
+    borderRadius: theme.radius.md,
   },
   pressed: {
-    opacity: 0.85,
+    opacity: 0.84,
   },
 });

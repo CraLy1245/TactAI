@@ -20,6 +20,7 @@ import {
 } from "react-native";
 import { api } from "../src/api/client";
 import { useAppSettings } from "../src/context/AppSettingsContext";
+import { isGeminiConfigured } from "../src/engine/aiEngine";
 import { theme } from "../src/theme";
 import type { Scenario, ScreenshotAnalysisResult } from "../src/types";
 import {
@@ -29,25 +30,42 @@ import {
   type PickedScreenshot,
 } from "../src/utils/native";
 
-// Tiny valid 1x1 PNG used only when the user clicks "加载示例截图" on simulators/web
+// Tiny valid 1x1 PNG used only when the user clicks "示例体验" on simulators/web
 const SAMPLE_PNG_BASE64 =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 
 export default function ScreenshotImportScreen() {
-  const { sellerProfile, showToast } = useAppSettings();
+  const { aiConfig, sellerProfile, refreshStorageStats, showToast } =
+    useAppSettings();
+  const hasApiKey = isGeminiConfigured(aiConfig);
+
   const [images, setImages] = useState<PickedScreenshot[]>([]);
   const [note, setNote] = useState("");
   const [analyzing, setAnalyzing] = useState(false);
   const [startingDrill, setStartingDrill] = useState(false);
   const [analysis, setAnalysis] = useState<ScreenshotAnalysisResult | null>(null);
   const [clonedScenario, setClonedScenario] = useState<Scenario | null>(null);
+  const [savedReplyIdxs, setSavedReplyIdxs] = useState<Record<number, boolean>>(
+    {}
+  );
+
+  const resetAnalysisState = () => {
+    setAnalysis(null);
+    setClonedScenario(null);
+    setSavedReplyIdxs({});
+  };
 
   const handlePickImages = async () => {
+    const remaining = 5 - images.length;
+    if (remaining <= 0) {
+      showToast("最多选择 5 张微信聊天截图", "warning");
+      return;
+    }
     try {
-      const picked = await pickWeChatScreenshots(5);
+      const picked = await pickWeChatScreenshots(remaining);
       if (picked.length > 0) {
         setImages((prev) => [...prev, ...picked].slice(0, 5));
-        setAnalysis(null);
+        resetAnalysisState();
       }
     } catch (err) {
       showToast(err instanceof Error ? err.message : "选择截图失败", "error");
@@ -63,7 +81,7 @@ export default function ScreenshotImportScreen() {
       },
     ]);
     setNote("对手称只剩最后一个名额，1000起订95不含税，问专利一直打太极");
-    setAnalysis(null);
+    resetAnalysisState();
     showToast("已载入示例截图，点击开始分析即可体验", "info");
   };
 
@@ -73,21 +91,44 @@ export default function ScreenshotImportScreen() {
       return;
     }
     setAnalyzing(true);
+    setSavedReplyIdxs({});
+    setClonedScenario(null);
     try {
       const res = await api.analyzeScreenshots({
         images: images.map((i) => ({ base64: i.base64, mimeType: i.mimeType })),
         note: note.trim(),
         sellerProfile,
-        autoCreateScenario: true,
+        autoCreateScenario: false,
       });
       setAnalysis(res.analysis);
-      setClonedScenario(res.scenario);
       triggerHaptic("success");
       showToast("截图局势分析完成");
     } catch (err) {
       showToast(err instanceof Error ? err.message : "分析失败", "error");
     } finally {
       setAnalyzing(false);
+    }
+  };
+
+  const handleSaveReply = async (
+    reply: ScreenshotAnalysisResult["suggestedReplies"][number],
+    idx: number
+  ) => {
+    if (savedReplyIdxs[idx]) return;
+    try {
+      await api.createPlaybookItem({
+        tag: reply.tag || "拉回追问",
+        title: `截图建议 - ${reply.style}`,
+        content: reply.text,
+        scenarioNote: "微信截图分析生成",
+        source: "screenshot",
+      });
+      setSavedReplyIdxs((prev) => ({ ...prev, [idx]: true }));
+      refreshStorageStats();
+      triggerHaptic("success");
+      showToast("已保存到话术库");
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "收藏失败", "error");
     }
   };
 
@@ -110,6 +151,7 @@ export default function ScreenshotImportScreen() {
         mode: "training",
         sellerProfile,
       });
+      await refreshStorageStats();
       router.replace(`/chat/${session.id}`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : "进入演练室失败", "error");
@@ -122,7 +164,27 @@ export default function ScreenshotImportScreen() {
     <ScrollView
       style={styles.container}
       contentContainerStyle={styles.content}
+      showsVerticalScrollIndicator={false}
     >
+      {!hasApiKey ? (
+        <View style={styles.demoWarnCard}>
+          <Text style={styles.demoWarnText}>
+            当前未填写 Gemini API Key，截图分析会返回离线演示模板，不会真实识别图片内容。
+          </Text>
+          <Pressable
+            style={styles.demoWarnBtn}
+            onPress={() =>
+              router.push({
+                pathname: "/(tabs)/playbook",
+                params: { tab: "ai" },
+              })
+            }
+          >
+            <Text style={styles.demoWarnBtnText}>去填密钥</Text>
+          </Pressable>
+        </View>
+      ) : null}
+
       <View style={styles.introCard}>
         <Text style={styles.introTitle}>上传 1 到 5 张微信聊天截图</Text>
         <Text style={styles.introDesc}>
@@ -148,9 +210,10 @@ export default function ScreenshotImportScreen() {
                 <Image source={{ uri: img.uri }} style={styles.thumb} />
                 <Pressable
                   style={styles.removeBtn}
-                  onPress={() =>
-                    setImages((prev) => prev.filter((_, i) => i !== idx))
-                  }
+                  onPress={() => {
+                    setImages((prev) => prev.filter((_, i) => i !== idx));
+                    resetAnalysisState();
+                  }}
                 >
                   <Trash2 size={12} color="#FFFFFF" />
                 </Pressable>
@@ -206,44 +269,47 @@ export default function ScreenshotImportScreen() {
           </View>
 
           <Text style={styles.sectionTitle}>推荐回复（切回微信发送）</Text>
-          {analysis.suggestedReplies.map((reply, idx) => (
-            <View key={idx} style={styles.replyCard}>
-              <View style={styles.replyHead}>
-                <Text style={styles.replyStyle}>{reply.style}</Text>
-                <Text style={styles.replyTag}>{reply.tag}</Text>
+          {analysis.suggestedReplies.map((reply, idx) => {
+            const isSaved = Boolean(savedReplyIdxs[idx]);
+            return (
+              <View key={idx} style={styles.replyCard}>
+                <View style={styles.replyHead}>
+                  <Text style={styles.replyStyle}>{reply.style}</Text>
+                  <Text style={styles.replyTag}>{reply.tag}</Text>
+                </View>
+                <Text style={styles.replyText}>{reply.text}</Text>
+                <Text style={styles.replyWhy}>{reply.rationale}</Text>
+                <View style={styles.actionRow}>
+                  <Pressable
+                    style={styles.copyBtn}
+                    onPress={async () => {
+                      const ok = await copyText(reply.text);
+                      showToast(
+                        ok ? "已复制，可切回微信发送" : "复制失败",
+                        ok ? "success" : "error"
+                      );
+                    }}
+                  >
+                    <Copy size={13} color="#FFFFFF" />
+                    <Text style={styles.copyText}>一键复制</Text>
+                  </Pressable>
+                  <Pressable
+                    style={[
+                      styles.favBtn,
+                      isSaved && { opacity: 0.6 },
+                    ]}
+                    disabled={isSaved}
+                    onPress={() => handleSaveReply(reply, idx)}
+                  >
+                    <BookmarkPlus size={13} color={theme.colors.gold} />
+                    <Text style={styles.favText}>
+                      {isSaved ? "已收藏" : "收藏"}
+                    </Text>
+                  </Pressable>
+                </View>
               </View>
-              <Text style={styles.replyText}>{reply.text}</Text>
-              <Text style={styles.replyWhy}>{reply.rationale}</Text>
-              <View style={styles.actionRow}>
-                <Pressable
-                  style={styles.copyBtn}
-                  onPress={async () => {
-                    const ok = await copyText(reply.text);
-                    showToast(ok ? "已复制，可切回微信发送" : "复制失败", ok ? "success" : "error");
-                  }}
-                >
-                  <Copy size={13} color="#FFFFFF" />
-                  <Text style={styles.copyText}>一键复制</Text>
-                </Pressable>
-                <Pressable
-                  style={styles.favBtn}
-                  onPress={async () => {
-                    await api.createPlaybookItem({
-                      tag: reply.tag || "拉回追问",
-                      title: `截图建议 - ${reply.style}`,
-                      content: reply.text,
-                      scenarioNote: "微信截图分析生成",
-                      source: "screenshot",
-                    });
-                    showToast("已保存到话术库");
-                  }}
-                >
-                  <BookmarkPlus size={13} color={theme.colors.gold} />
-                  <Text style={styles.favText}>收藏</Text>
-                </Pressable>
-              </View>
-            </View>
-          ))}
+            );
+          })}
 
           <Text style={styles.sectionTitle}>还原对手继续练</Text>
           <View style={styles.cloneCard}>
@@ -284,6 +350,34 @@ const styles = StyleSheet.create({
     padding: 16,
     gap: 12,
     paddingBottom: 34,
+  },
+  demoWarnCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    backgroundColor: "rgba(240, 185, 11, 0.1)",
+    borderWidth: 1,
+    borderColor: theme.colors.goldBorder,
+    borderRadius: theme.radius.md,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  demoWarnText: {
+    flex: 1,
+    color: theme.colors.gold,
+    fontSize: 11.5,
+    lineHeight: 16,
+  },
+  demoWarnBtn: {
+    backgroundColor: theme.colors.gold,
+    borderRadius: theme.radius.sm,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  demoWarnBtnText: {
+    color: "#09090B",
+    fontSize: 11.5,
+    fontWeight: "700",
   },
   introCard: {
     backgroundColor: theme.colors.surface,

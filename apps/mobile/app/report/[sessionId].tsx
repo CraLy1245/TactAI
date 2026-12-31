@@ -18,14 +18,19 @@ import {
 } from "react-native";
 import { api } from "../../src/api/client";
 import { RadarChart } from "../../src/components/RadarChart";
+import { SegmentedControl } from "../../src/components/SegmentedControl";
 import { useAppSettings } from "../../src/context/AppSettingsContext";
-import { theme } from "../../src/theme";
+import { theme, useCompactLayout } from "../../src/theme";
 import type { ReviewMoment, SessionDetail } from "../../src/types";
 import { copyText, triggerHaptic } from "../../src/utils/native";
 
+type ReportDetailTab = "overview" | "moments";
+
 export default function ReportDetailScreen() {
   const { sessionId } = useLocalSearchParams<{ sessionId: string }>();
-  const { sellerProfile, showToast } = useAppSettings();
+  const { padX, cardPad, gap } = useCompactLayout();
+  const { sellerProfile, refreshStorageStats, showToast } = useAppSettings();
+  const [subTab, setSubTab] = useState<ReportDetailTab>("overview");
   const [session, setSession] = useState<SessionDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [savingKey, setSavingKey] = useState<string | null>(null);
@@ -40,6 +45,7 @@ export default function ReportDetailScreen() {
         if (!data.session.review) {
           const rev = await api.generateReview(sessionId);
           setSession({ ...data.session, review: rev.review });
+          refreshStorageStats();
         } else {
           setSession(data.session);
         }
@@ -49,7 +55,7 @@ export default function ReportDetailScreen() {
         setLoading(false);
       }
     })();
-  }, [sessionId, showToast]);
+  }, [sessionId, refreshStorageStats, showToast]);
 
   const handleSaveToPlaybook = async (moment: ReviewMoment, key: string) => {
     if (savedKeys[key] || savingKey) return;
@@ -63,6 +69,7 @@ export default function ReportDetailScreen() {
         source: "review",
       });
       setSavedKeys((prev) => ({ ...prev, [key]: true }));
+      refreshStorageStats();
       triggerHaptic("success");
       showToast("已保存到话术库");
     } catch (err) {
@@ -81,6 +88,7 @@ export default function ReportDetailScreen() {
         mode: "blind",
         sellerProfile,
       });
+      await refreshStorageStats();
       router.replace(`/chat/${next.id}`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : "重启失败", "error");
@@ -107,6 +115,7 @@ export default function ReportDetailScreen() {
   }
 
   const r = session.review;
+  const momentCount = r.highlights.length + r.mistakes.length;
   const gradeColor =
     r.grade === "S" || r.grade === "A"
       ? theme.colors.primary
@@ -128,6 +137,7 @@ export default function ReportDetailScreen() {
         key={key}
         style={[
           styles.momentCard,
+          { padding: cardPad },
           isHighlight ? styles.highlightBorder : styles.mistakeBorder,
         ]}
       >
@@ -148,12 +158,12 @@ export default function ReportDetailScreen() {
         </View>
 
         <View style={styles.quoteBox}>
-          <Text style={styles.quoteLbl}>我方原文：</Text>
+          <Text style={styles.quoteLbl}>我方原文</Text>
           <Text style={styles.quoteText}>{moment.userQuote}</Text>
         </View>
 
         <View style={styles.quoteBox}>
-          <Text style={styles.quoteLbl}>对手回复：</Text>
+          <Text style={styles.quoteLbl}>对手回复</Text>
           <Text style={styles.quoteSub}>{moment.opponentReply}</Text>
         </View>
 
@@ -186,7 +196,10 @@ export default function ReportDetailScreen() {
               style={styles.copyBtn}
               onPress={async () => {
                 const ok = await copyText(moment.expertRewrite);
-                showToast(ok ? "参考话术已复制" : "复制失败", ok ? "success" : "error");
+                showToast(
+                  ok ? "参考话术已复制" : "复制失败",
+                  ok ? "success" : "error"
+                );
               }}
             >
               <Copy size={13} color={theme.colors.textPrimary} />
@@ -199,91 +212,120 @@ export default function ReportDetailScreen() {
   };
 
   return (
-    <ScrollView
-      style={styles.container}
-      contentContainerStyle={styles.content}
-    >
-      {/* Overall Score Badge Card */}
-      <View style={styles.heroCard}>
-        <View style={[styles.badgeCircle, { borderColor: gradeColor }]}>
-          <Text style={[styles.gradeText, { color: gradeColor }]}>
-            {r.grade}
-          </Text>
-          <Text style={styles.scoreVal}>{r.overallScore}分</Text>
-        </View>
-        <View style={styles.heroMeta}>
-          <Text style={styles.scenarioName}>{session.scenario.title}</Text>
-          <Text style={styles.summary}>{r.summary}</Text>
-          <Text style={styles.modelMeta}>
-            {r.aiMode === "gemini" ? `模型：${r.modelUsed}` : "本地演示模式"}
-            {r.fallbackUsed ? "（已降级）" : ""}
-          </Text>
-        </View>
+    <View style={styles.container}>
+      <View style={{ paddingHorizontal: padX, paddingTop: 10, paddingBottom: 8 }}>
+        <SegmentedControl<ReportDetailTab>
+          size="sm"
+          value={subTab}
+          onChange={setSubTab}
+          items={[
+            { id: "overview", label: "能力总览" },
+            { id: "moments", label: "逐句复盘", badge: momentCount },
+          ]}
+        />
       </View>
 
-      {/* 6-Axis SVG Radar Chart */}
-      <View style={styles.radarCard}>
-        <Text style={styles.sectionTitle}>6 维谈判能力雷达图</Text>
-        <RadarChart dimensions={r.dimensions} size={290} />
-
-        <View style={styles.dimList}>
-          {r.dimensions.map((d) => (
-            <View key={d.key} style={styles.dimRow}>
-              <View style={styles.dimHead}>
-                <Text style={styles.dimLabel}>{d.label}</Text>
-                <Text style={styles.dimScore}>{d.score}</Text>
+      <ScrollView
+        style={styles.flex}
+        contentContainerStyle={[
+          styles.content,
+          { paddingHorizontal: padX, gap },
+        ]}
+        showsVerticalScrollIndicator={false}
+      >
+        {subTab === "overview" ? (
+          <>
+            {/* Overall Score Badge Card */}
+            <View style={[styles.heroCard, { padding: cardPad }]}>
+              <View style={[styles.badgeCircle, { borderColor: gradeColor }]}>
+                <Text style={[styles.gradeText, { color: gradeColor }]}>
+                  {r.grade}
+                </Text>
+                <Text style={styles.scoreVal}>{r.overallScore}分</Text>
               </View>
-              <View style={styles.dimTrack}>
-                <View
-                  style={[
-                    styles.dimFill,
-                    {
-                      width: `${d.score}%`,
-                      backgroundColor:
-                        d.score >= 80
-                          ? theme.colors.primary
-                          : d.score >= 60
-                            ? theme.colors.gold
-                            : theme.colors.danger,
-                    },
-                  ]}
-                />
+              <View style={styles.heroMeta}>
+                <Text style={styles.scenarioName}>{session.scenario.title}</Text>
+                <Text style={styles.summary}>{r.summary}</Text>
+                <Text style={styles.modelMeta}>
+                  {r.aiMode === "gemini" ? `模型：${r.modelUsed}` : "本地演示模式"}
+                  {r.fallbackUsed ? "（已降级）" : ""}
+                </Text>
               </View>
-              <Text style={styles.dimComment}>{d.comment}</Text>
             </View>
-          ))}
-        </View>
-      </View>
 
-      {/* Highlights & Mistakes */}
-      {r.highlights.length > 0 ? (
-        <>
-          <Text style={styles.sectionTitle}>做得好的地方</Text>
-          {r.highlights.map((m, i) => renderMomentCard(m, "highlight", i))}
-        </>
-      ) : null}
+            {/* 6-Axis SVG Radar Chart */}
+            <View style={[styles.radarCard, { padding: cardPad }]}>
+              <Text style={styles.sectionTitle}>6 维谈判能力雷达图</Text>
+              <RadarChart dimensions={r.dimensions} size={280} />
 
-      {r.mistakes.length > 0 ? (
-        <>
-          <Text style={styles.sectionTitle}>问题与改法</Text>
-          {r.mistakes.map((m, i) => renderMomentCard(m, "mistake", i))}
-        </>
-      ) : null}
+              <View style={styles.dimList}>
+                {r.dimensions.map((d) => (
+                  <View key={d.key} style={styles.dimRow}>
+                    <View style={styles.dimHead}>
+                      <Text style={styles.dimLabel}>{d.label}</Text>
+                      <Text style={styles.dimScore}>{d.score}</Text>
+                    </View>
+                    <View style={styles.dimTrack}>
+                      <View
+                        style={[
+                          styles.dimFill,
+                          {
+                            width: `${d.score}%`,
+                            backgroundColor:
+                              d.score >= 80
+                                ? theme.colors.primary
+                                : d.score >= 60
+                                  ? theme.colors.gold
+                                  : theme.colors.danger,
+                          },
+                        ]}
+                      />
+                    </View>
+                    <Text style={styles.dimComment}>{d.comment}</Text>
+                  </View>
+                ))}
+              </View>
+            </View>
 
-      {/* Next Drill Tip */}
-      <View style={styles.tipCard}>
-        <Text style={styles.tipTitle}>下次练习重点</Text>
-        <Text style={styles.tipText}>{r.nextDrillTip}</Text>
-        <Pressable
-          style={styles.retryBtn}
-          disabled={restarting}
-          onPress={handleRestart}
-        >
-          <RotateCcw size={14} color="#FFFFFF" />
-          <Text style={styles.btnText}>用盲测模式再战一场</Text>
-        </Pressable>
-      </View>
-    </ScrollView>
+            {/* Next Drill Tip */}
+            <View style={[styles.tipCard, { padding: cardPad }]}>
+              <Text style={styles.tipTitle}>下次练习重点</Text>
+              <Text style={styles.tipText}>{r.nextDrillTip}</Text>
+              <Pressable
+                style={styles.retryBtn}
+                disabled={restarting}
+                onPress={handleRestart}
+              >
+                <RotateCcw size={14} color="#FFFFFF" />
+                <Text style={styles.btnText}>用盲测模式再战一场</Text>
+              </Pressable>
+            </View>
+          </>
+        ) : (
+          <>
+            {r.highlights.length > 0 ? (
+              <>
+                <Text style={styles.sectionTitle}>做得好的地方</Text>
+                {r.highlights.map((m, i) => renderMomentCard(m, "highlight", i))}
+              </>
+            ) : null}
+
+            {r.mistakes.length > 0 ? (
+              <>
+                <Text style={styles.sectionTitle}>问题与改法</Text>
+                {r.mistakes.map((m, i) => renderMomentCard(m, "mistake", i))}
+              </>
+            ) : null}
+
+            {momentCount === 0 ? (
+              <View style={styles.emptyMoments}>
+                <Text style={styles.muted}>本场暂无逐句分析记录</Text>
+              </View>
+            ) : null}
+          </>
+        )}
+      </ScrollView>
+    </View>
   );
 }
 
@@ -292,10 +334,15 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: theme.colors.bg,
   },
+  flex: {
+    flex: 1,
+  },
   content: {
-    padding: 16,
-    gap: 14,
     paddingBottom: 34,
+  },
+  emptyMoments: {
+    paddingVertical: 40,
+    alignItems: "center",
   },
   center: {
     flex: 1,

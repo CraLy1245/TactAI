@@ -1,6 +1,8 @@
-import { useFocusEffect } from "expo-router";
+import { useFocusEffect, useLocalSearchParams } from "expo-router";
 import {
   Activity,
+  CheckCircle2,
+  ChevronDown,
   Copy,
   Database,
   Edit3,
@@ -8,16 +10,19 @@ import {
   EyeOff,
   KeyRound,
   Plus,
+  RotateCcw,
   ShieldAlert,
   Trash2,
   UserCheck,
   Wifi,
   X,
 } from "lucide-react-native";
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import {
   ActivityIndicator,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -26,19 +31,25 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api } from "../../src/api/client";
 import { ConfirmModal } from "../../src/components/ConfirmModal";
+import { SegmentedControl } from "../../src/components/SegmentedControl";
 import { useAppSettings } from "../../src/context/AppSettingsContext";
+import {
+  isGeminiConfigured,
+  testGeminiConnection,
+} from "../../src/engine/aiEngine";
 import {
   diagnoseGeminiNetwork,
   isNativeProxyAvailable,
 } from "../../src/engine/nativeHttp";
-import { PLAYBOOK_TAGS, theme } from "../../src/theme";
+import { PLAYBOOK_TAGS, theme, useCompactLayout } from "../../src/theme";
 import {
   DEFAULT_AI_CONFIG,
   PROXY_PRESET_OPTIONS,
   type AIConfig,
-  type LocalStorageCounts,
+  type ConnectionTestResult,
   type NetworkDiagnosticReport,
   type NetworkProxyMode,
   type NetworkProxySettings,
@@ -47,21 +58,51 @@ import {
 } from "../../src/types";
 import { copyText, triggerHaptic } from "../../src/utils/native";
 
+type SettingsTab = "playbook" | "ai" | "network" | "profile";
+
+function resolveTabParam(raw?: string | string[]): SettingsTab | null {
+  const val = Array.isArray(raw) ? raw[0] : raw;
+  if (
+    val === "playbook" ||
+    val === "ai" ||
+    val === "network" ||
+    val === "profile"
+  ) {
+    return val;
+  }
+  return null;
+}
+
 export default function PlaybookAndSettingsScreen() {
+  const insets = useSafeAreaInsets();
+  const params = useLocalSearchParams<{ tab?: string }>();
+  const { padX, cardPad, gap, btnHeight, isShort } = useCompactLayout();
   const {
     aiConfig,
     networkProxy,
     sellerProfile,
+    storageStats,
     setAIConfig,
     setNetworkProxy,
     setSellerProfile,
+    refreshStorageStats,
     showToast,
   } = useAppSettings();
 
-  const [section, setSection] = useState<"playbook" | "settings">("playbook");
+  const [section, setSection] = useState<SettingsTab>(
+    () => resolveTabParam(params.tab) ?? "playbook"
+  );
   const [selectedTag, setSelectedTag] = useState<string>("全部");
   const [items, setItems] = useState<PlaybookItem[]>([]);
   const [loading, setLoading] = useState(true);
+
+  // Sync deep-link tab param (e.g. from Lobby header pill or screenshot banner)
+  useEffect(() => {
+    const next = resolveTabParam(params.tab);
+    if (next) {
+      setSection(next);
+    }
+  }, [params.tab]);
 
   // Edit / Create modal
   const [editorVisible, setEditorVisible] = useState(false);
@@ -76,10 +117,16 @@ export default function PlaybookAndSettingsScreen() {
   const [deleteTarget, setDeleteTarget] = useState<PlaybookItem | null>(null);
   const [clearConfirmVisible, setClearConfirmVisible] = useState(false);
 
-  // Settings drafts
+  // Settings drafts (decoupled from playbook tag filtering!)
   const [profileDraft, setProfileDraft] = useState<SellerProfile>(sellerProfile);
   const [aiDraft, setAiDraft] = useState<AIConfig>(aiConfig);
   const [showApiKey, setShowApiKey] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [testingAI, setTestingAI] = useState(false);
+  const [aiTestResult, setAiTestResult] = useState<ConnectionTestResult | null>(
+    null
+  );
+
   const [proxyDraft, setProxyDraft] =
     useState<NetworkProxySettings>(networkProxy);
   const [portInput, setPortInput] = useState(String(networkProxy.port));
@@ -87,38 +134,45 @@ export default function PlaybookAndSettingsScreen() {
   const [diagReport, setDiagReport] = useState<NetworkDiagnosticReport | null>(
     null
   );
-  const [counts, setCounts] = useState<LocalStorageCounts>({
-    scenarios: 0,
-    sessions: 0,
-    reports: 0,
-    playbook: 0,
-  });
 
   const nativeProxyReady = isNativeProxyAvailable();
+  const hasSavedKey = isGeminiConfigured(aiConfig);
+  const isCustomBaseUrl =
+    aiDraft.baseUrl.trim() !== "" &&
+    aiDraft.baseUrl.trim() !== DEFAULT_AI_CONFIG.baseUrl;
+
+  // Keep drafts synced only when persisted context values actually change
+  useEffect(() => {
+    setProfileDraft(sellerProfile);
+  }, [sellerProfile]);
+
+  useEffect(() => {
+    setAiDraft(aiConfig);
+  }, [aiConfig]);
+
+  useEffect(() => {
+    setProxyDraft(networkProxy);
+    setPortInput(String(networkProxy.port));
+  }, [networkProxy]);
 
   const loadItems = useCallback(async () => {
     try {
-      const [data, localCounts] = await Promise.all([
+      const [data] = await Promise.all([
         api.getPlaybook(selectedTag),
-        api.getStorageCounts(),
+        refreshStorageStats(),
       ]);
       setItems(data.items);
-      setCounts(localCounts);
     } catch {
       // ignore
     } finally {
       setLoading(false);
     }
-  }, [selectedTag]);
+  }, [selectedTag, refreshStorageStats]);
 
   useFocusEffect(
     useCallback(() => {
       loadItems();
-      setProfileDraft(sellerProfile);
-      setAiDraft(aiConfig);
-      setProxyDraft(networkProxy);
-      setPortInput(String(networkProxy.port));
-    }, [loadItems, sellerProfile, aiConfig, networkProxy])
+    }, [loadItems])
   );
 
   const openCreateModal = () => {
@@ -199,20 +253,47 @@ export default function PlaybookAndSettingsScreen() {
     showToast("卖家身份名片已保存");
   };
 
-  const handleSaveAIConfig = async () => {
+  const persistAIConfig = async (nextDraft: AIConfig, silent = false) => {
     const clean: AIConfig = {
-      apiKey: aiDraft.apiKey.trim(),
-      baseUrl: aiDraft.baseUrl.trim() || DEFAULT_AI_CONFIG.baseUrl,
-      fastModel: aiDraft.fastModel.trim() || DEFAULT_AI_CONFIG.fastModel,
+      apiKey: nextDraft.apiKey.trim(),
+      baseUrl: nextDraft.baseUrl.trim() || DEFAULT_AI_CONFIG.baseUrl,
+      fastModel: nextDraft.fastModel.trim() || DEFAULT_AI_CONFIG.fastModel,
       reasoningModel:
-        aiDraft.reasoningModel.trim() || DEFAULT_AI_CONFIG.reasoningModel,
-      allowDemoFallback: aiDraft.allowDemoFallback,
+        nextDraft.reasoningModel.trim() || DEFAULT_AI_CONFIG.reasoningModel,
+      allowDemoFallback: nextDraft.allowDemoFallback,
     };
     await setAIConfig(clean);
     setAiDraft(clean);
-    showToast(
-      clean.apiKey ? "Gemini 本地配置已保存" : "已保存（当前使用本地演示模式）"
-    );
+    if (!silent) {
+      showToast(
+        clean.apiKey
+          ? "Gemini 配置已保存"
+          : clean.allowDemoFallback
+            ? "已保存（当前为本地演示模式）"
+            : "已保存（未填密钥且已关闭演示）"
+      );
+    }
+    return clean;
+  };
+
+  const handleTestAIConnection = async () => {
+    if (testingAI) return;
+    setTestingAI(true);
+    setAiTestResult(null);
+    const clean = await persistAIConfig(aiDraft, true);
+    try {
+      const res = await testGeminiConnection(clean);
+      setAiTestResult(res);
+      if (res.ok) {
+        triggerHaptic("success");
+        showToast("Gemini 接口连通正常");
+      } else {
+        triggerHaptic("warning");
+        showToast("连通测试未通过", "error");
+      }
+    } finally {
+      setTestingAI(false);
+    }
   };
 
   const updateProxyDraft = async (patch: Partial<NetworkProxySettings>) => {
@@ -240,11 +321,10 @@ export default function PlaybookAndSettingsScreen() {
           : 3066,
     };
     await setNetworkProxy(safeProxy);
-    setProxyDraft(safeProxy);
-    setPortInput(String(safeProxy.port));
+    const savedAi = await persistAIConfig(aiDraft, true);
 
     try {
-      const report = await diagnoseGeminiNetwork(aiDraft, safeProxy);
+      const report = await diagnoseGeminiNetwork(savedAi, safeProxy);
       setDiagReport(report);
       if (report.geoBlocked) {
         triggerHaptic("warning");
@@ -282,49 +362,42 @@ export default function PlaybookAndSettingsScreen() {
   };
 
   return (
-    <View style={styles.container}>
-      {/* Segmented Control */}
-      <View style={styles.segmentWrap}>
-        <View style={styles.segment}>
-          <Pressable
-            style={[
-              styles.segBtn,
-              section === "playbook" && styles.segBtnActive,
-            ]}
-            onPress={() => setSection("playbook")}
-          >
-            <Text
-              style={[
-                styles.segText,
-                section === "playbook" && styles.segTextActive,
-              ]}
-            >
-              个人话术库
-            </Text>
-          </Pressable>
-          <Pressable
-            style={[
-              styles.segBtn,
-              section === "settings" && styles.segBtnActive,
-            ]}
-            onPress={() => setSection("settings")}
-          >
-            <Text
-              style={[
-                styles.segText,
-                section === "settings" && styles.segTextActive,
-              ]}
-            >
-              名片与设置
-            </Text>
-          </Pressable>
-        </View>
+    <View style={styles.screen}>
+      {/* Single-Row Merged 4-Tab Header (modeled on Numa SettingsView) */}
+      <View
+        style={[
+          styles.header,
+          {
+            paddingTop: Math.max(insets.top, 10) + (isShort ? 2 : 6),
+            paddingHorizontal: padX,
+          },
+        ]}
+      >
+        <SegmentedControl<SettingsTab>
+          size="sm"
+          value={section}
+          onChange={setSection}
+          items={[
+            { id: "playbook", label: "话术" },
+            {
+              id: "ai",
+              label: "模型",
+              dot: hasSavedKey ? "emerald" : "gold",
+            },
+            { id: "network", label: "网络" },
+            { id: "profile", label: "我的" },
+          ]}
+        />
       </View>
 
       {section === "playbook" ? (
         <ScrollView
           style={styles.flex}
-          contentContainerStyle={styles.scrollContent}
+          contentContainerStyle={[
+            styles.scrollContent,
+            { paddingHorizontal: padX, gap },
+          ]}
+          showsVerticalScrollIndicator={false}
         >
           <ScrollView
             horizontal
@@ -350,7 +423,7 @@ export default function PlaybookAndSettingsScreen() {
           </ScrollView>
 
           <Pressable style={styles.addBanner} onPress={openCreateModal}>
-            <Plus size={16} color={theme.colors.primary} />
+            <Plus size={15} color={theme.colors.primary} />
             <Text style={styles.addBannerText}>新增自定义实战话术</Text>
           </Pressable>
 
@@ -365,7 +438,7 @@ export default function PlaybookAndSettingsScreen() {
             </View>
           ) : (
             items.map((item) => (
-              <View key={item.id} style={styles.scriptCard}>
+              <View key={item.id} style={[styles.card, { padding: cardPad }]}>
                 <View style={styles.scriptHeader}>
                   <View style={styles.scriptBadge}>
                     <Text style={styles.scriptBadgeText}>{item.tag}</Text>
@@ -392,213 +465,299 @@ export default function PlaybookAndSettingsScreen() {
                   style={styles.copyFullBtn}
                   onPress={() => handleCopyScript(item.content)}
                 >
-                  <Copy size={14} color="#FFFFFF" />
+                  <Copy size={13} color="#FFFFFF" />
                   <Text style={styles.copyFullText}>一键复制去微信发送</Text>
                 </Pressable>
               </View>
             ))
           )}
         </ScrollView>
-      ) : (
+      ) : section === "ai" ? (
         <ScrollView
           style={styles.flex}
-          contentContainerStyle={styles.scrollContent}
+          contentContainerStyle={[
+            styles.scrollContent,
+            { paddingHorizontal: padX, gap },
+          ]}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
         >
-          {/* Seller Profile Card */}
-          <View style={styles.card}>
-            <View style={styles.cardHead}>
-              <UserCheck size={17} color={theme.colors.primary} />
-              <Text style={styles.cardTitle}>我的卖家身份名片</Text>
+          {/* Active Mode Status Banner */}
+          <View
+            style={[
+              styles.statusCard,
+              aiDraft.apiKey.trim()
+                ? styles.statusCardOnline
+                : aiDraft.allowDemoFallback
+                  ? styles.statusCardDemo
+                  : styles.statusCardOff,
+            ]}
+          >
+            <View style={styles.statusHead}>
+              <KeyRound
+                size={15}
+                color={
+                  aiDraft.apiKey.trim()
+                    ? theme.colors.primary
+                    : aiDraft.allowDemoFallback
+                      ? theme.colors.gold
+                      : theme.colors.danger
+                }
+              />
+              <Text style={styles.statusTitle}>
+                {aiDraft.apiKey.trim()
+                  ? "在线 Gemini 直连模式"
+                  : aiDraft.allowDemoFallback
+                    ? "当前使用本地演示引擎"
+                    : "未填写密钥且已关闭演示"}
+              </Text>
             </View>
-            <Text style={styles.cardSub}>
-              练习和生成建议话术时，会自动带入这里的身份信息。
+            <Text style={styles.statusSub}>
+              {aiDraft.apiKey.trim()
+                ? "所有对话、把关、截图识别和复盘都会通过 Gemini 官方接口实时计算，密钥仅保存在本机。"
+                : aiDraft.allowDemoFallback
+                  ? "留空 API Key 时默认由内置 demoEngine.ts 提供离线模拟，所以不填 Key 也可练完全部流程。填入 Gemini Key 后自动切为真模型。"
+                  : "请填写有效的 Gemini API Key，或在下方高级设置重新开启本地演示模式。"}
             </Text>
-
-            <View style={styles.fieldRow}>
-              <View style={styles.fieldHalf}>
-                <Text style={styles.label}>称呼</Text>
-                <TextInput
-                  style={styles.input}
-                  value={profileDraft.name}
-                  onChangeText={(v) =>
-                    setProfileDraft({ ...profileDraft, name: v })
-                  }
-                  placeholder="例如：林总"
-                  placeholderTextColor={theme.colors.textTertiary}
-                />
-              </View>
-              <View style={styles.fieldHalf}>
-                <Text style={styles.label}>所在城市</Text>
-                <TextInput
-                  style={styles.input}
-                  value={profileDraft.city}
-                  onChangeText={(v) =>
-                    setProfileDraft({ ...profileDraft, city: v })
-                  }
-                  placeholder="例如：深圳"
-                  placeholderTextColor={theme.colors.textTertiary}
-                />
-              </View>
-            </View>
-
-            <Text style={styles.label}>公司或团队名称</Text>
-            <TextInput
-              style={styles.input}
-              value={profileDraft.company}
-              onChangeText={(v) =>
-                setProfileDraft({ ...profileDraft, company: v })
-              }
-              placeholder="例如：星途跨境科技"
-              placeholderTextColor={theme.colors.textTertiary}
-            />
-
-            <Text style={styles.label}>主营平台与类目</Text>
-            <TextInput
-              style={styles.input}
-              value={profileDraft.category}
-              onChangeText={(v) =>
-                setProfileDraft({ ...profileDraft, category: v })
-              }
-              placeholder="例如：亚马逊美亚家居小家电"
-              placeholderTextColor={theme.colors.textTertiary}
-            />
-
-            <Text style={styles.label}>体量与背书补充</Text>
-            <TextInput
-              style={styles.input}
-              value={profileDraft.monthlyVolume}
-              onChangeText={(v) =>
-                setProfileDraft({ ...profileDraft, monthlyVolume: v })
-              }
-              placeholder="例如：核心链接月销3000+台"
-              placeholderTextColor={theme.colors.textTertiary}
-            />
-
-            <Pressable style={styles.saveBtn} onPress={handleSaveProfile}>
-              <Text style={styles.saveBtnText}>保存身份名片</Text>
-            </Pressable>
           </View>
 
-          {/* Local Gemini API Settings */}
-          <View style={styles.card}>
-            <View style={styles.cardHead}>
-              <KeyRound size={17} color={theme.colors.gold} />
-              <Text style={styles.cardTitle}>本地模型与 Gemini 密钥</Text>
-              <View
-                style={[
-                  styles.modeChip,
-                  aiDraft.apiKey.trim()
-                    ? styles.modeChipOk
-                    : styles.modeChipDemo,
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.modeChipText,
-                    aiDraft.apiKey.trim()
-                      ? { color: theme.colors.primary }
-                      : { color: theme.colors.gold },
-                  ]}
+          {/* Numa-style Inline Label-Left / Input-Right Card */}
+          <View style={[styles.card, { padding: cardPad, gap: 10 }]}>
+            <View style={styles.inlineRow}>
+              <Text style={styles.inlineLabel}>API Key</Text>
+              <View style={styles.secretWrap}>
+                <TextInput
+                  style={[styles.inlineInput, styles.secretInput]}
+                  value={aiDraft.apiKey}
+                  onChangeText={(v) => {
+                    setAiTestResult(null);
+                    setAiDraft({ ...aiDraft, apiKey: v });
+                  }}
+                  secureTextEntry={!showApiKey}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  placeholder="AIza... 留空走本地演示"
+                  placeholderTextColor={theme.colors.textTertiary}
+                />
+                <Pressable
+                  style={styles.eyeInlineBtn}
+                  onPress={() => setShowApiKey((prev) => !prev)}
+                  accessibilityLabel="切换密钥显示"
                 >
-                  {aiDraft.apiKey.trim() ? "在线 Gemini" : "本地演示"}
-                </Text>
+                  {showApiKey ? (
+                    <EyeOff size={15} color={theme.colors.textSecondary} />
+                  ) : (
+                    <Eye size={15} color={theme.colors.textSecondary} />
+                  )}
+                </Pressable>
               </View>
             </View>
-            <Text style={styles.cardSub}>
-              全部功能直接在手机本地运行，不依赖电脑或外部后端。填写 Gemini API Key 后直连官方接口；密钥仅保存在本机。
-            </Text>
 
-            <Text style={styles.label}>Gemini API Key</Text>
-            <View style={styles.secretRow}>
+            <View style={styles.inlineRow}>
+              <Text style={styles.inlineLabel}>快速模型</Text>
               <TextInput
-                style={[styles.input, styles.secretInput]}
-                value={aiDraft.apiKey}
-                onChangeText={(v) => setAiDraft({ ...aiDraft, apiKey: v })}
-                secureTextEntry={!showApiKey}
+                style={[styles.inlineInput, styles.flex]}
+                value={aiDraft.fastModel}
+                onChangeText={(v) => {
+                  setAiTestResult(null);
+                  setAiDraft({ ...aiDraft, fastModel: v });
+                }}
                 autoCapitalize="none"
                 autoCorrect={false}
-                placeholder="AIza... 或留空使用本地演示模式"
+                placeholder="gemini-helium"
                 placeholderTextColor={theme.colors.textTertiary}
               />
+            </View>
+
+            <View style={styles.inlineRow}>
+              <Text style={styles.inlineLabel}>复盘模型</Text>
+              <TextInput
+                style={[styles.inlineInput, styles.flex]}
+                value={aiDraft.reasoningModel}
+                onChangeText={(v) => {
+                  setAiTestResult(null);
+                  setAiDraft({ ...aiDraft, reasoningModel: v });
+                }}
+                autoCapitalize="none"
+                autoCorrect={false}
+                placeholder="gemini-4-neon"
+                placeholderTextColor={theme.colors.textTertiary}
+              />
+            </View>
+
+            {/* Collapsible Advanced Settings */}
+            <View style={styles.advDivider}>
               <Pressable
-                style={styles.eyeBtn}
-                onPress={() => setShowApiKey((prev) => !prev)}
-                accessibilityLabel="切换密钥显示"
+                style={styles.advHeader}
+                onPress={() => setAdvancedOpen((prev) => !prev)}
               >
-                {showApiKey ? (
-                  <EyeOff size={16} color={theme.colors.textSecondary} />
+                <View style={styles.advTitleWrap}>
+                  <Text style={styles.advTitle}>高级设置</Text>
+                  {isCustomBaseUrl ? (
+                    <View style={styles.advBadge}>
+                      <Text style={styles.advBadgeText}>已改地址</Text>
+                    </View>
+                  ) : null}
+                  {!aiDraft.allowDemoFallback ? (
+                    <View style={styles.advBadgeWarn}>
+                      <Text style={styles.advBadgeWarnText}>已关演示</Text>
+                    </View>
+                  ) : null}
+                </View>
+                <ChevronDown
+                  size={15}
+                  color={theme.colors.textSecondary}
+                  style={
+                    advancedOpen
+                      ? { transform: [{ rotate: "180deg" }] }
+                      : undefined
+                  }
+                />
+              </Pressable>
+
+              {advancedOpen ? (
+                <View style={styles.advBody}>
+                  <View style={styles.advLabelRow}>
+                    <Text style={styles.label}>接口根地址 Base URL</Text>
+                    <Pressable
+                      style={styles.resetLink}
+                      onPress={() => {
+                        setAiTestResult(null);
+                        setAiDraft({
+                          ...aiDraft,
+                          baseUrl: DEFAULT_AI_CONFIG.baseUrl,
+                        });
+                      }}
+                    >
+                      <RotateCcw size={11} color={theme.colors.textSecondary} />
+                      <Text style={styles.resetLinkText}>恢复默认</Text>
+                    </Pressable>
+                  </View>
+                  <TextInput
+                    style={styles.input}
+                    value={aiDraft.baseUrl}
+                    onChangeText={(v) => {
+                      setAiTestResult(null);
+                      setAiDraft({ ...aiDraft, baseUrl: v });
+                    }}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    placeholder="https://generativelanguage.googleapis.com"
+                    placeholderTextColor={theme.colors.textTertiary}
+                  />
+
+                  <View style={styles.switchRow}>
+                    <View style={styles.switchTextWrap}>
+                      <Text style={styles.switchTitle}>
+                        未填密钥时启用本地演示引擎
+                      </Text>
+                      <Text style={styles.switchDesc}>
+                        切换后立即生效，关闭后未填密钥会提示错误
+                      </Text>
+                    </View>
+                    <Switch
+                      value={aiDraft.allowDemoFallback}
+                      onValueChange={(val) => {
+                        const next = { ...aiDraft, allowDemoFallback: val };
+                        setAiDraft(next);
+                        persistAIConfig(next, true).then(() => {
+                          showToast(
+                            val ? "已开启本地演示模式" : "已关闭本地演示模式",
+                            "info"
+                          );
+                        });
+                      }}
+                      trackColor={{
+                        false: "#2E303A",
+                        true: theme.colors.primary,
+                      }}
+                      thumbColor="#FFFFFF"
+                    />
+                  </View>
+                </View>
+              ) : null}
+            </View>
+
+            {/* Dual Action Row */}
+            <View style={styles.dualBtnRow}>
+              <Pressable
+                style={[
+                  styles.secondaryActionBtn,
+                  { height: btnHeight },
+                  testingAI && { opacity: 0.7 },
+                ]}
+                disabled={testingAI}
+                onPress={handleTestAIConnection}
+              >
+                {testingAI ? (
+                  <ActivityIndicator
+                    size="small"
+                    color={theme.colors.info}
+                  />
                 ) : (
-                  <Eye size={16} color={theme.colors.textSecondary} />
+                  <>
+                    <Activity size={14} color={theme.colors.info} />
+                    <Text style={styles.secondaryActionText}>测试连通</Text>
+                  </>
                 )}
+              </Pressable>
+
+              <Pressable
+                style={[styles.primaryActionBtn, { height: btnHeight }]}
+                onPress={() => persistAIConfig(aiDraft)}
+              >
+                <Text style={styles.saveBtnText}>保存配置</Text>
               </Pressable>
             </View>
 
-            <Text style={styles.label}>接口地址（一般保持默认）</Text>
-            <TextInput
-              style={styles.input}
-              value={aiDraft.baseUrl}
-              onChangeText={(v) => setAiDraft({ ...aiDraft, baseUrl: v })}
-              autoCapitalize="none"
-              autoCorrect={false}
-              placeholder="https://generativelanguage.googleapis.com"
-              placeholderTextColor={theme.colors.textTertiary}
-            />
-
-            <View style={styles.fieldRow}>
-              <View style={styles.fieldHalf}>
-                <Text style={styles.label}>快速模型</Text>
-                <TextInput
-                  style={styles.input}
-                  value={aiDraft.fastModel}
-                  onChangeText={(v) => setAiDraft({ ...aiDraft, fastModel: v })}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  placeholder="gemini-helium"
-                  placeholderTextColor={theme.colors.textTertiary}
-                />
+            {aiTestResult ? (
+              <View
+                style={[
+                  styles.testResultBox,
+                  aiTestResult.ok
+                    ? styles.testResultOk
+                    : styles.testResultErr,
+                ]}
+              >
+                {aiTestResult.ok ? (
+                  <CheckCircle2 size={15} color={theme.colors.primary} />
+                ) : (
+                  <ShieldAlert size={15} color={theme.colors.danger} />
+                )}
+                <View style={styles.flex}>
+                  <Text
+                    style={[
+                      styles.testResultTitle,
+                      {
+                        color: aiTestResult.ok
+                          ? theme.colors.primary
+                          : theme.colors.danger,
+                      },
+                    ]}
+                  >
+                    {aiTestResult.ok ? "连通成功" : "连通失败"} · {aiTestResult.model}
+                  </Text>
+                  <Text style={styles.testResultMsg}>
+                    {aiTestResult.message}
+                  </Text>
+                </View>
               </View>
-              <View style={styles.fieldHalf}>
-                <Text style={styles.label}>复盘模型</Text>
-                <TextInput
-                  style={styles.input}
-                  value={aiDraft.reasoningModel}
-                  onChangeText={(v) =>
-                    setAiDraft({ ...aiDraft, reasoningModel: v })
-                  }
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  placeholder="gemini-4-neon"
-                  placeholderTextColor={theme.colors.textTertiary}
-                />
-              </View>
-            </View>
-
-            <View style={styles.switchRow}>
-              <View style={styles.switchTextWrap}>
-                <Text style={styles.switchTitle}>未填密钥时启用本地演示引擎</Text>
-                <Text style={styles.switchDesc}>
-                  开启后无需网络也可离线练完所有流程
-                </Text>
-              </View>
-              <Switch
-                value={aiDraft.allowDemoFallback}
-                onValueChange={(val) =>
-                  setAiDraft({ ...aiDraft, allowDemoFallback: val })
-                }
-                trackColor={{ false: "#3A3A3A", true: theme.colors.primary }}
-                thumbColor="#FFFFFF"
-              />
-            </View>
-
-            <Pressable style={styles.saveBtn} onPress={handleSaveAIConfig}>
-              <Text style={styles.saveBtnText}>保存模型配置</Text>
-            </Pressable>
+            ) : null}
           </View>
-
-          {/* Native Proxy Settings & Network Diagnostics (adapted from Numa) */}
-          <View style={styles.card}>
+        </ScrollView>
+      ) : section === "network" ? (
+        <ScrollView
+          style={styles.flex}
+          contentContainerStyle={[
+            styles.scrollContent,
+            { paddingHorizontal: padX, gap },
+          ]}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+        >
+          <View style={[styles.card, { padding: cardPad, gap: 10 }]}>
             <View style={styles.cardHead}>
-              <Wifi size={17} color={theme.colors.info} />
+              <Wifi size={16} color={theme.colors.info} />
               <Text style={styles.cardTitle}>网络代理与连通诊断</Text>
               <View style={styles.modeChip}>
                 <Text style={styles.modeChipText}>
@@ -613,7 +772,7 @@ export default function PlaybookAndSettingsScreen() {
 
             <Text style={styles.cardSub}>
               {proxyDraft.mode === "auto"
-                ? "Android APK 内置纯 TCP 通道，自动探测本机 Karing (3066 或 3067)、Clash (7890)、v2rayNG (10809 或 10808)、NekoBox (2080) 与 VPN TUN 直连。"
+                ? "Android APK 内置纯 TCP 通道，自动探测本机 Karing (3066/3067)、Clash (7890)、v2rayNG (10809/10808)、NekoBox (2080) 与 VPN TUN 直连。"
                 : proxyDraft.mode === "custom"
                   ? "固定经由指定本机代理端口发起请求，适合代理软件未开启 TUN 时直接走混合端口。"
                   : "只通过纯 TCP 直连，不探测本机代理端口，适合已确认 VPN 全局 TUN 接管的环境。"}
@@ -627,30 +786,16 @@ export default function PlaybookAndSettingsScreen() {
               </View>
             ) : null}
 
-            <View style={styles.segment}>
-              {(
-                [
-                  { id: "auto", label: "自动探测" },
-                  { id: "custom", label: "手动代理" },
-                  { id: "direct", label: "纯直连" },
-                ] as Array<{ id: NetworkProxyMode; label: string }>
-              ).map((item) => {
-                const active = proxyDraft.mode === item.id;
-                return (
-                  <Pressable
-                    key={item.id}
-                    style={[styles.segBtn, active && styles.segBtnActive]}
-                    onPress={() => updateProxyDraft({ mode: item.id })}
-                  >
-                    <Text
-                      style={[styles.segText, active && styles.segTextActive]}
-                    >
-                      {item.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
+            <SegmentedControl<NetworkProxyMode>
+              size="sm"
+              value={proxyDraft.mode}
+              onChange={(mode) => updateProxyDraft({ mode })}
+              items={[
+                { id: "auto", label: "自动探测" },
+                { id: "custom", label: "手动代理" },
+                { id: "direct", label: "纯直连" },
+              ]}
+            />
 
             {proxyDraft.mode === "custom" ? (
               <View style={styles.proxyBox}>
@@ -691,30 +836,16 @@ export default function PlaybookAndSettingsScreen() {
 
                 <View style={styles.protoRow}>
                   <Text style={styles.label}>代理协议</Text>
-                  <View style={styles.protoToggle}>
-                    {(["http", "socks"] as const).map((proto) => {
-                      const active = proxyDraft.protocol === proto;
-                      return (
-                        <Pressable
-                          key={proto}
-                          style={[
-                            styles.protoBtn,
-                            active && styles.protoBtnActive,
-                          ]}
-                          onPress={() => updateProxyDraft({ protocol: proto })}
-                        >
-                          <Text
-                            style={[
-                              styles.protoText,
-                              active && styles.protoTextActive,
-                            ]}
-                          >
-                            {proto === "http" ? "HTTP" : "SOCKS5"}
-                          </Text>
-                        </Pressable>
-                      );
-                    })}
-                  </View>
+                  <SegmentedControl<"http" | "socks">
+                    size="sm"
+                    style={{ width: 150 }}
+                    value={proxyDraft.protocol}
+                    onChange={(protocol) => updateProxyDraft({ protocol })}
+                    items={[
+                      { id: "http", label: "HTTP" },
+                      { id: "socks", label: "SOCKS5" },
+                    ]}
+                  />
                 </View>
 
                 <View style={styles.hostPortRow}>
@@ -759,7 +890,11 @@ export default function PlaybookAndSettingsScreen() {
             ) : null}
 
             <Pressable
-              style={[styles.testBtn, diagnosing && { opacity: 0.7 }]}
+              style={[
+                styles.testBtn,
+                { height: btnHeight },
+                diagnosing && { opacity: 0.7 },
+              ]}
               disabled={diagnosing}
               onPress={handleRunDiagnostics}
             >
@@ -832,32 +967,132 @@ export default function PlaybookAndSettingsScreen() {
               </View>
             ) : null}
           </View>
-
-          {/* Local Data Storage Card */}
-          <View style={styles.card}>
+        </ScrollView>
+      ) : (
+        <ScrollView
+          style={styles.flex}
+          contentContainerStyle={[
+            styles.scrollContent,
+            { paddingHorizontal: padX, gap },
+          ]}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+        >
+          {/* Seller Profile Card */}
+          <View style={[styles.card, { padding: cardPad, gap: 9 }]}>
             <View style={styles.cardHead}>
-              <Database size={17} color={theme.colors.textSecondary} />
-              <Text style={styles.cardTitle}>本机数据管理</Text>
+              <UserCheck size={16} color={theme.colors.primary} />
+              <Text style={styles.cardTitle}>卖家身份名片</Text>
             </View>
             <Text style={styles.cardSub}>
-              所有场景、聊天记录、复盘报告与话术都保存在本机，卸载 App 前可手动复制导出常用话术。
+              练习和生成建议话术时，会自动带入这里的身份信息。
             </Text>
 
-            <View style={styles.statsRow}>
+            <View style={styles.fieldRow}>
+              <View style={styles.fieldHalf}>
+                <Text style={styles.label}>称呼</Text>
+                <TextInput
+                  style={styles.input}
+                  value={profileDraft.name}
+                  onChangeText={(v) =>
+                    setProfileDraft({ ...profileDraft, name: v })
+                  }
+                  placeholder="例如：林总"
+                  placeholderTextColor={theme.colors.textTertiary}
+                />
+              </View>
+              <View style={styles.fieldHalf}>
+                <Text style={styles.label}>所在城市</Text>
+                <TextInput
+                  style={styles.input}
+                  value={profileDraft.city}
+                  onChangeText={(v) =>
+                    setProfileDraft({ ...profileDraft, city: v })
+                  }
+                  placeholder="例如：深圳"
+                  placeholderTextColor={theme.colors.textTertiary}
+                />
+              </View>
+            </View>
+
+            <View style={styles.inlineRow}>
+              <Text style={styles.inlineLabel}>公司团队</Text>
+              <TextInput
+                style={[styles.inlineInput, styles.flex]}
+                value={profileDraft.company}
+                onChangeText={(v) =>
+                  setProfileDraft({ ...profileDraft, company: v })
+                }
+                placeholder="例如：星途跨境科技"
+                placeholderTextColor={theme.colors.textTertiary}
+              />
+            </View>
+
+            <View style={styles.inlineRow}>
+              <Text style={styles.inlineLabel}>主营类目</Text>
+              <TextInput
+                style={[styles.inlineInput, styles.flex]}
+                value={profileDraft.category}
+                onChangeText={(v) =>
+                  setProfileDraft({ ...profileDraft, category: v })
+                }
+                placeholder="例如：亚马逊美亚家居小家电"
+                placeholderTextColor={theme.colors.textTertiary}
+              />
+            </View>
+
+            <View style={styles.inlineRow}>
+              <Text style={styles.inlineLabel}>体量背书</Text>
+              <TextInput
+                style={[styles.inlineInput, styles.flex]}
+                value={profileDraft.monthlyVolume}
+                onChangeText={(v) =>
+                  setProfileDraft({ ...profileDraft, monthlyVolume: v })
+                }
+                placeholder="例如：核心链接月销3000多台"
+                placeholderTextColor={theme.colors.textTertiary}
+              />
+            </View>
+
+            <Pressable
+              style={[styles.saveBtn, { height: btnHeight }]}
+              onPress={handleSaveProfile}
+            >
+              <Text style={styles.saveBtnText}>保存身份名片</Text>
+            </Pressable>
+          </View>
+
+          {/* Local Data Storage Card */}
+          <View style={[styles.card, { padding: cardPad, gap: 10 }]}>
+            <View style={styles.cardHead}>
+              <Database size={16} color={theme.colors.textSecondary} />
+              <Text style={styles.cardTitle}>本机数据管理</Text>
+              <View style={styles.versionPill}>
+                <Text style={styles.versionText}>TactAI v1.1.0</Text>
+              </View>
+            </View>
+            <Text style={styles.cardSub}>
+              全部场景、聊天记录、复盘报告与话术仅存本机。卸载前可手动复制导出常用话术。
+            </Text>
+
+            <View style={styles.statsStrip}>
               <View style={styles.statBox}>
-                <Text style={styles.statNum}>{counts.scenarios}</Text>
+                <Text style={styles.statNum}>{storageStats.scenarios}</Text>
                 <Text style={styles.statLbl}>场景</Text>
               </View>
+              <View style={styles.statDivider} />
               <View style={styles.statBox}>
-                <Text style={styles.statNum}>{counts.sessions}</Text>
+                <Text style={styles.statNum}>{storageStats.sessions}</Text>
                 <Text style={styles.statLbl}>会话</Text>
               </View>
+              <View style={styles.statDivider} />
               <View style={styles.statBox}>
-                <Text style={styles.statNum}>{counts.reports}</Text>
+                <Text style={styles.statNum}>{storageStats.reports}</Text>
                 <Text style={styles.statLbl}>复盘</Text>
               </View>
+              <View style={styles.statDivider} />
               <View style={styles.statBox}>
-                <Text style={styles.statNum}>{counts.playbook}</Text>
+                <Text style={styles.statNum}>{storageStats.playbook}</Text>
                 <Text style={styles.statLbl}>话术</Text>
               </View>
             </View>
@@ -868,101 +1103,117 @@ export default function PlaybookAndSettingsScreen() {
             >
               <Trash2 size={14} color={theme.colors.danger} />
               <Text style={styles.dangerOutlineText}>
-                清空本地练习记录（保留话术库与配置）
+                清空练习记录（保留话术与配置）
               </Text>
             </Pressable>
           </View>
         </ScrollView>
       )}
 
-      {/* Create / Edit Modal */}
+      {/* Create / Edit Playbook Modal (KeyboardAvoiding) */}
       <Modal
         visible={editorVisible}
         transparent
         animationType="slide"
         onRequestClose={() => setEditorVisible(false)}
       >
-        <Pressable
+        <KeyboardAvoidingView
           style={styles.modalBackdrop}
-          onPress={() => setEditorVisible(false)}
+          behavior="padding"
         >
           <Pressable
-            style={styles.modalCard}
-            onPress={(e) => e.stopPropagation()}
+            style={styles.modalScrim}
+            onPress={() => setEditorVisible(false)}
+          />
+          <View
+            style={[
+              styles.modalCard,
+              { paddingBottom: Math.max(insets.bottom, 16) + 8 },
+            ]}
           >
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>
                 {editingItem ? "编辑话术" : "新增实战话术"}
               </Text>
-              <Pressable onPress={() => setEditorVisible(false)}>
+              <Pressable onPress={() => setEditorVisible(false)} hitSlop={8}>
                 <X size={20} color={theme.colors.textSecondary} />
               </Pressable>
             </View>
 
-            <Text style={styles.label}>场景标签</Text>
             <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.tagRow}
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+              contentContainerStyle={styles.modalBody}
             >
-              {PLAYBOOK_TAGS.map((tag) => {
-                const active = formTag === tag;
-                return (
-                  <Pressable
-                    key={tag}
-                    style={[styles.tagPill, active && styles.tagPillActive]}
-                    onPress={() => setFormTag(tag)}
-                  >
-                    <Text
-                      style={[styles.tagText, active && styles.tagTextActive]}
+              <Text style={styles.label}>场景标签</Text>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.tagRow}
+              >
+                {PLAYBOOK_TAGS.map((tag) => {
+                  const active = formTag === tag;
+                  return (
+                    <Pressable
+                      key={tag}
+                      style={[styles.tagPill, active && styles.tagPillActive]}
+                      onPress={() => setFormTag(tag)}
                     >
-                      {tag}
-                    </Text>
-                  </Pressable>
-                );
-              })}
+                      <Text
+                        style={[styles.tagText, active && styles.tagTextActive]}
+                      >
+                        {tag}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+
+              <Text style={styles.label}>标题</Text>
+              <TextInput
+                style={styles.input}
+                value={formTitle}
+                onChangeText={setFormTitle}
+                placeholder="例如：私模厂查专利追问句"
+                placeholderTextColor={theme.colors.textTertiary}
+              />
+
+              <Text style={styles.label}>话术正文</Text>
+              <TextInput
+                style={[styles.input, styles.textArea]}
+                value={formContent}
+                onChangeText={setFormContent}
+                multiline
+                textAlignVertical="top"
+                placeholder="输入可直接复制到微信发送的话术..."
+                placeholderTextColor={theme.colors.textTertiary}
+              />
+
+              <Text style={styles.label}>适用备注（选填）</Text>
+              <TextInput
+                style={styles.input}
+                value={formNote}
+                onChangeText={setFormNote}
+                placeholder="例如：对方回避认证问题时发送"
+                placeholderTextColor={theme.colors.textTertiary}
+              />
+
+              <Pressable
+                style={[
+                  styles.saveBtn,
+                  { height: btnHeight, marginTop: 8 },
+                  savingItem && { opacity: 0.7 },
+                ]}
+                disabled={savingItem}
+                onPress={handleSaveItem}
+              >
+                <Text style={styles.saveBtnText}>
+                  {savingItem ? "保存中..." : "保存话术"}
+                </Text>
+              </Pressable>
             </ScrollView>
-
-            <Text style={styles.label}>标题</Text>
-            <TextInput
-              style={styles.input}
-              value={formTitle}
-              onChangeText={setFormTitle}
-              placeholder="例如：私模厂查专利追问句"
-              placeholderTextColor={theme.colors.textTertiary}
-            />
-
-            <Text style={styles.label}>话术正文</Text>
-            <TextInput
-              style={[styles.input, styles.textArea]}
-              value={formContent}
-              onChangeText={setFormContent}
-              multiline
-              textAlignVertical="top"
-              placeholder="输入可直接复制到微信发送的话术..."
-              placeholderTextColor={theme.colors.textTertiary}
-            />
-
-            <Text style={styles.label}>适用备注（选填）</Text>
-            <TextInput
-              style={styles.input}
-              value={formNote}
-              onChangeText={setFormNote}
-              placeholder="例如：对方回避认证问题时发送"
-              placeholderTextColor={theme.colors.textTertiary}
-            />
-
-            <Pressable
-              style={[styles.saveBtn, savingItem && { opacity: 0.7 }]}
-              disabled={savingItem}
-              onPress={handleSaveItem}
-            >
-              <Text style={styles.saveBtnText}>
-                {savingItem ? "保存中..." : "保存话术"}
-              </Text>
-            </Pressable>
-          </Pressable>
-        </Pressable>
+          </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       <ConfirmModal
@@ -989,49 +1240,18 @@ export default function PlaybookAndSettingsScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: {
+  screen: {
     flex: 1,
     backgroundColor: theme.colors.bg,
   },
   flex: {
     flex: 1,
   },
-  segmentWrap: {
-    paddingHorizontal: 16,
-    paddingTop: 12,
-    paddingBottom: 6,
-    backgroundColor: theme.colors.bg,
-  },
-  segment: {
-    flexDirection: "row",
-    backgroundColor: theme.colors.surface,
-    borderRadius: theme.radius.md,
-    padding: 3,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-  },
-  segBtn: {
-    flex: 1,
-    paddingVertical: 8,
-    borderRadius: 8,
-    alignItems: "center",
-  },
-  segBtnActive: {
-    backgroundColor: theme.colors.surfaceRaised,
-  },
-  segText: {
-    color: theme.colors.textSecondary,
-    fontSize: 13,
-    fontWeight: "600",
-  },
-  segTextActive: {
-    color: theme.colors.primary,
-    fontWeight: "700",
+  header: {
+    paddingBottom: 10,
   },
   scrollContent: {
-    padding: 16,
-    gap: 12,
-    paddingBottom: 32,
+    paddingBottom: 28,
   },
   tagRow: {
     gap: 8,
@@ -1064,10 +1284,10 @@ const styles = StyleSheet.create({
     gap: 6,
     borderWidth: 1,
     borderStyle: "dashed",
-    borderColor: theme.colors.primary,
+    borderColor: theme.colors.primaryBorder,
     backgroundColor: theme.colors.primaryMuted,
     borderRadius: theme.radius.md,
-    paddingVertical: 11,
+    paddingVertical: 10,
   },
   addBannerText: {
     color: theme.colors.primary,
@@ -1082,13 +1302,28 @@ const styles = StyleSheet.create({
     color: theme.colors.textTertiary,
     fontSize: 13,
   },
-  scriptCard: {
+  card: {
     backgroundColor: theme.colors.surface,
     borderRadius: theme.radius.lg,
     borderWidth: 1,
     borderColor: theme.colors.border,
-    padding: 13,
     gap: 8,
+  },
+  cardHead: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  cardTitle: {
+    color: theme.colors.textPrimary,
+    fontSize: 14.5,
+    fontWeight: "700",
+    flex: 1,
+  },
+  cardSub: {
+    color: theme.colors.textSecondary,
+    fontSize: 12,
+    lineHeight: 17,
   },
   scriptHeader: {
     flexDirection: "row",
@@ -1097,7 +1332,7 @@ const styles = StyleSheet.create({
   },
   scriptBadge: {
     backgroundColor: theme.colors.goldMuted,
-    borderRadius: 4,
+    borderRadius: 5,
     paddingHorizontal: 6,
     paddingVertical: 2,
   },
@@ -1117,7 +1352,7 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   scriptBody: {
-    color: "#E3E3E3",
+    color: "#E4E4E7",
     fontSize: 13,
     lineHeight: 20,
   },
@@ -1132,33 +1367,202 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     gap: 6,
     backgroundColor: theme.colors.bubbleUser,
-    borderRadius: theme.radius.sm,
+    borderRadius: theme.radius.md,
     paddingVertical: 9,
     marginTop: 2,
   },
   copyFullText: {
     color: "#FFFFFF",
+    fontSize: 12.5,
+    fontWeight: "700",
+  },
+  statusCard: {
+    borderRadius: theme.radius.lg,
+    borderWidth: 1,
+    padding: 13,
+    gap: 5,
+  },
+  statusCardOnline: {
+    backgroundColor: "rgba(7, 193, 96, 0.08)",
+    borderColor: theme.colors.primaryBorder,
+  },
+  statusCardDemo: {
+    backgroundColor: "rgba(240, 185, 11, 0.08)",
+    borderColor: theme.colors.goldBorder,
+  },
+  statusCardOff: {
+    backgroundColor: "rgba(250, 81, 81, 0.08)",
+    borderColor: theme.colors.dangerBorder,
+  },
+  statusHead: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+  },
+  statusTitle: {
+    color: theme.colors.textPrimary,
+    fontSize: 13.5,
+    fontWeight: "700",
+  },
+  statusSub: {
+    color: theme.colors.textSecondary,
+    fontSize: 11.5,
+    lineHeight: 17,
+  },
+  inlineRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  inlineLabel: {
+    width: 60,
+    color: theme.colors.textSecondary,
+    fontSize: 12,
+    fontWeight: "600",
+  },
+  inlineInput: {
+    height: 38,
+    backgroundColor: theme.colors.bgElevated,
+    borderWidth: 1,
+    borderColor: theme.colors.borderLight,
+    borderRadius: theme.radius.md,
+    color: theme.colors.textPrimary,
+    fontSize: 13,
+    paddingHorizontal: 11,
+  },
+  secretWrap: {
+    flex: 1,
+    position: "relative",
+    justifyContent: "center",
+  },
+  secretInput: {
+    paddingRight: 38,
+  },
+  eyeInlineBtn: {
+    position: "absolute",
+    right: 4,
+    width: 32,
+    height: 32,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  advDivider: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: theme.colors.border,
+    paddingTop: 8,
+    marginTop: 2,
+    gap: 8,
+  },
+  advHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingVertical: 2,
+  },
+  advTitleWrap: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  advTitle: {
+    color: theme.colors.textSecondary,
+    fontSize: 12,
+    fontWeight: "600",
+  },
+  advBadge: {
+    backgroundColor: theme.colors.surfaceRaised,
+    borderRadius: 4,
+    paddingHorizontal: 5,
+    paddingVertical: 1,
+  },
+  advBadgeText: {
+    color: theme.colors.textSecondary,
+    fontSize: 10,
+    fontWeight: "600",
+  },
+  advBadgeWarn: {
+    backgroundColor: theme.colors.dangerMuted,
+    borderRadius: 4,
+    paddingHorizontal: 5,
+    paddingVertical: 1,
+  },
+  advBadgeWarnText: {
+    color: theme.colors.danger,
+    fontSize: 10,
+    fontWeight: "700",
+  },
+  advBody: {
+    gap: 8,
+    paddingTop: 2,
+  },
+  advLabelRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  resetLink: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+  },
+  resetLinkText: {
+    color: theme.colors.textSecondary,
+    fontSize: 11,
+  },
+  dualBtnRow: {
+    flexDirection: "row",
+    gap: 8,
+    marginTop: 4,
+  },
+  secondaryActionBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    paddingHorizontal: 14,
+    borderRadius: theme.radius.md,
+    backgroundColor: theme.colors.infoMuted,
+    borderWidth: 1,
+    borderColor: theme.colors.infoBorder,
+  },
+  secondaryActionText: {
+    color: theme.colors.info,
     fontSize: 13,
     fontWeight: "700",
   },
-  card: {
-    backgroundColor: theme.colors.surface,
-    borderRadius: theme.radius.lg,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    padding: 15,
-    gap: 8,
-  },
-  cardHead: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-  },
-  cardTitle: {
-    color: theme.colors.textPrimary,
-    fontSize: 15,
-    fontWeight: "700",
+  primaryActionBtn: {
     flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: theme.radius.md,
+    backgroundColor: theme.colors.primary,
+  },
+  testResultBox: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 8,
+    padding: 10,
+    borderRadius: theme.radius.md,
+    borderWidth: 1,
+    marginTop: 2,
+  },
+  testResultOk: {
+    backgroundColor: "rgba(7, 193, 96, 0.08)",
+    borderColor: theme.colors.primaryBorder,
+  },
+  testResultErr: {
+    backgroundColor: theme.colors.dangerMuted,
+    borderColor: theme.colors.dangerBorder,
+  },
+  testResultTitle: {
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  testResultMsg: {
+    color: theme.colors.textSecondary,
+    fontSize: 11.5,
+    lineHeight: 16,
+    marginTop: 1,
   },
   modeChip: {
     borderRadius: theme.radius.pill,
@@ -1166,22 +1570,24 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 3,
   },
-  modeChipOk: {
-    backgroundColor: theme.colors.primaryMuted,
-  },
-  modeChipDemo: {
-    backgroundColor: theme.colors.goldMuted,
-  },
   modeChipText: {
     color: theme.colors.textSecondary,
     fontSize: 10,
     fontWeight: "700",
   },
-  cardSub: {
+  versionPill: {
+    borderRadius: theme.radius.sm,
+    backgroundColor: theme.colors.surfaceRaised,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
+  versionText: {
     color: theme.colors.textSecondary,
-    fontSize: 12,
-    lineHeight: 18,
-    marginBottom: 2,
+    fontSize: 10.5,
+    fontWeight: "600",
+    fontVariant: ["tabular-nums"],
   },
   fieldRow: {
     flexDirection: "row",
@@ -1189,41 +1595,22 @@ const styles = StyleSheet.create({
   },
   fieldHalf: {
     flex: 1,
-    gap: 6,
+    gap: 5,
   },
   label: {
     color: theme.colors.textSecondary,
     fontSize: 12,
     fontWeight: "600",
-    marginTop: 2,
   },
   input: {
     backgroundColor: theme.colors.bgElevated,
     borderWidth: 1,
     borderColor: theme.colors.borderLight,
-    borderRadius: theme.radius.sm,
+    borderRadius: theme.radius.md,
     color: theme.colors.textPrimary,
-    fontSize: 14,
+    fontSize: 13.5,
     paddingHorizontal: 11,
     paddingVertical: 9,
-  },
-  secretRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-  },
-  secretInput: {
-    flex: 1,
-  },
-  eyeBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: theme.radius.sm,
-    backgroundColor: theme.colors.bgElevated,
-    borderWidth: 1,
-    borderColor: theme.colors.borderLight,
-    alignItems: "center",
-    justifyContent: "center",
   },
   switchRow: {
     flexDirection: "row",
@@ -1238,7 +1625,7 @@ const styles = StyleSheet.create({
   },
   switchTitle: {
     color: theme.colors.textPrimary,
-    fontSize: 13,
+    fontSize: 12.5,
     fontWeight: "600",
   },
   switchDesc: {
@@ -1246,14 +1633,14 @@ const styles = StyleSheet.create({
     fontSize: 11,
   },
   textArea: {
-    minHeight: 88,
+    minHeight: 92,
   },
   saveBtn: {
     backgroundColor: theme.colors.primary,
-    borderRadius: theme.radius.sm,
-    paddingVertical: 11,
+    borderRadius: theme.radius.md,
     alignItems: "center",
-    marginTop: 6,
+    justifyContent: "center",
+    marginTop: 4,
   },
   testBtn: {
     flexDirection: "row",
@@ -1261,18 +1648,17 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     gap: 6,
     backgroundColor: "#2563EB",
-    borderRadius: theme.radius.sm,
-    paddingVertical: 11,
-    marginTop: 6,
+    borderRadius: theme.radius.md,
+    marginTop: 2,
   },
   saveBtnText: {
     color: "#FFFFFF",
-    fontSize: 14,
+    fontSize: 13.5,
     fontWeight: "700",
   },
   hintBox: {
     backgroundColor: theme.colors.bgElevated,
-    borderRadius: theme.radius.sm,
+    borderRadius: theme.radius.md,
     borderWidth: 1,
     borderColor: theme.colors.border,
     padding: 10,
@@ -1321,33 +1707,6 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     marginTop: 2,
   },
-  protoToggle: {
-    flexDirection: "row",
-    backgroundColor: theme.colors.surface,
-    borderRadius: theme.radius.sm,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    padding: 2,
-    width: 140,
-  },
-  protoBtn: {
-    flex: 1,
-    paddingVertical: 5,
-    borderRadius: 6,
-    alignItems: "center",
-  },
-  protoBtnActive: {
-    backgroundColor: theme.colors.surfaceRaised,
-  },
-  protoText: {
-    color: theme.colors.textSecondary,
-    fontSize: 11,
-    fontWeight: "600",
-  },
-  protoTextActive: {
-    color: theme.colors.textPrimary,
-    fontWeight: "700",
-  },
   hostPortRow: {
     flexDirection: "row",
     gap: 8,
@@ -1358,6 +1717,7 @@ const styles = StyleSheet.create({
   portInput: {
     width: 90,
     textAlign: "center",
+    fontVariant: ["tabular-nums"],
   },
   diagBox: {
     backgroundColor: theme.colors.bgElevated,
@@ -1366,7 +1726,7 @@ const styles = StyleSheet.create({
     borderRadius: theme.radius.md,
     padding: 12,
     gap: 10,
-    marginTop: 4,
+    marginTop: 2,
   },
   geoWarnBox: {
     flexDirection: "row",
@@ -1374,7 +1734,7 @@ const styles = StyleSheet.create({
     gap: 8,
     backgroundColor: theme.colors.goldMuted,
     borderWidth: 1,
-    borderColor: "rgba(245,158,11,0.35)",
+    borderColor: theme.colors.goldBorder,
     borderRadius: theme.radius.sm,
     padding: 9,
   },
@@ -1400,7 +1760,7 @@ const styles = StyleSheet.create({
     paddingTop: 6,
   },
   stepRowBorder: {
-    borderTopWidth: 1,
+    borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: theme.colors.border,
   },
   stepDot: {
@@ -1430,7 +1790,7 @@ const styles = StyleSheet.create({
   },
   applyRecBtn: {
     backgroundColor: "#2563EB",
-    borderRadius: theme.radius.sm,
+    borderRadius: theme.radius.md,
     paddingVertical: 9,
     alignItems: "center",
   },
@@ -1439,29 +1799,34 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: "700",
   },
-  statsRow: {
+  statsStrip: {
     flexDirection: "row",
-    gap: 8,
-    marginTop: 2,
-  },
-  statBox: {
-    flex: 1,
+    alignItems: "center",
     backgroundColor: theme.colors.bgElevated,
-    borderRadius: theme.radius.sm,
+    borderRadius: theme.radius.md,
     borderWidth: 1,
     borderColor: theme.colors.border,
     paddingVertical: 10,
+  },
+  statBox: {
+    flex: 1,
     alignItems: "center",
     gap: 2,
+  },
+  statDivider: {
+    width: 1,
+    height: 22,
+    backgroundColor: theme.colors.border,
   },
   statNum: {
     color: theme.colors.textPrimary,
     fontSize: 16,
-    fontWeight: "700",
+    fontWeight: "800",
+    fontVariant: ["tabular-nums"],
   },
   statLbl: {
     color: theme.colors.textSecondary,
-    fontSize: 11,
+    fontSize: 10.5,
   },
   dangerOutlineBtn: {
     flexDirection: "row",
@@ -1469,41 +1834,52 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     gap: 6,
     borderWidth: 1,
-    borderColor: "rgba(250,81,81,0.4)",
+    borderColor: theme.colors.dangerBorder,
     backgroundColor: theme.colors.dangerMuted,
-    borderRadius: theme.radius.sm,
+    borderRadius: theme.radius.md,
     paddingVertical: 10,
-    marginTop: 4,
+    marginTop: 2,
   },
   dangerOutlineText: {
     color: theme.colors.danger,
-    fontSize: 12,
+    fontSize: 12.5,
     fontWeight: "700",
   },
   modalBackdrop: {
     flex: 1,
-    backgroundColor: "rgba(0,0,0,0.65)",
     justifyContent: "flex-end",
   },
+  modalScrim: {
+    position: "absolute",
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: "rgba(0,0,0,0.7)",
+  },
   modalCard: {
-    backgroundColor: theme.colors.bgElevated,
+    backgroundColor: theme.colors.surfaceHero,
     borderTopLeftRadius: 20,
     borderTopRightRadius: 20,
     borderTopWidth: 1,
     borderColor: theme.colors.borderLight,
-    padding: 16,
-    gap: 8,
-    paddingBottom: 26,
+    paddingHorizontal: 16,
+    paddingTop: 14,
+    maxHeight: "86%",
   },
   modalHeader: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    marginBottom: 4,
+    marginBottom: 10,
   },
   modalTitle: {
     color: theme.colors.textPrimary,
     fontSize: 16,
     fontWeight: "700",
+  },
+  modalBody: {
+    gap: 8,
+    paddingBottom: 6,
   },
 });

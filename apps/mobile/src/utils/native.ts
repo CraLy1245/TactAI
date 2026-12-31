@@ -74,13 +74,31 @@ export async function pickWeChatScreenshots(
     let base64 = asset.base64 || "";
     let mimeType = asset.mimeType || "image/jpeg";
 
-    // On web, asset.base64 may occasionally be absent for blob URIs; handle data URI cleanly
+    // On web, asset.base64 may occasionally be absent for data or blob URIs
     if (!base64 && asset.uri.startsWith("data:")) {
       const commaIdx = asset.uri.indexOf(",");
       if (commaIdx > 0) {
         const header = asset.uri.slice(5, commaIdx);
         mimeType = header.split(";")[0] || mimeType;
         base64 = asset.uri.slice(commaIdx + 1);
+      }
+    } else if (!base64 && Platform.OS === "web" && asset.uri.startsWith("blob:")) {
+      try {
+        const resp = await fetch(asset.uri);
+        const blob = await resp.blob();
+        mimeType = blob.type || mimeType;
+        base64 = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onloadend = () => {
+            const res = typeof reader.result === "string" ? reader.result : "";
+            const commaIdx = res.indexOf(",");
+            resolve(commaIdx >= 0 ? res.slice(commaIdx + 1) : res);
+          };
+          reader.onerror = () => reject(new Error("读取图片失败"));
+          reader.readAsDataURL(blob);
+        });
+      } catch {
+        // skip unreadable blob
       }
     }
 
@@ -99,6 +117,7 @@ export async function pickWeChatScreenshots(
 export function formatShortTime(iso: string): string {
   try {
     const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return "";
     const now = new Date();
     const isToday =
       d.getFullYear() === now.getFullYear() &&

@@ -313,9 +313,18 @@ export interface PlaybookItem {
   updatedAt: string;
 }
 
+export interface ConnectionTestResult {
+  ok: boolean;
+  latencyMs: number;
+  model: string;
+  transport: string;
+  message: string;
+}
+
 export interface LocalStorageCounts {
   scenarios: number;
   sessions: number;
+  activeSessions: number;
   reports: number;
   playbook: number;
 }

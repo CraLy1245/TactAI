@@ -7,7 +7,7 @@ import {
   type NetworkProxySettings,
 } from "../types";
 
-interface DealForgeHttpNativeModule {
+interface TactAIHttpNativeModule {
   request: (opts: {
     url: string;
     method: string;
@@ -83,10 +83,10 @@ export function getActiveNetworkProxy(): NetworkProxySettings {
   return { ...activeNetworkProxy };
 }
 
-function getNativeHttp(): DealForgeHttpNativeModule | null {
+function getNativeHttp(): TactAIHttpNativeModule | null {
   if (Platform.OS !== "android") return null;
-  const mod = NativeModules?.DealForgeHttp as
-    | DealForgeHttpNativeModule
+  const mod = (NativeModules?.TactAIHttp || NativeModules?.DealForgeHttp) as
+    | TactAIHttpNativeModule
     | undefined;
   if (mod && typeof mod.request === "function") {
     return mod;
@@ -104,8 +104,15 @@ export function normalizeGeminiRootUrl(baseUrl?: string): string {
   if (!raw) return fallback;
   return raw
     .replace(/\/+$/, "")
+    .replace(/\/v1beta\/interactions$/i, "")
+    .replace(/\/v1\/interactions$/i, "")
+    .replace(/\/v1beta\/models(\/.*)?$/i, "")
+    .replace(/\/v1\/models(\/.*)?$/i, "")
+    .replace(/\/v1beta\/openai(\/.*)?$/i, "")
+    .replace(/\/v1\/openai(\/.*)?$/i, "")
     .replace(/\/v1beta$/i, "")
-    .replace(/\/v1$/i, "");
+    .replace(/\/v1$/i, "")
+    .replace(/\/+$/, "") || fallback;
 }
 
 export function buildGeminiInteractionsUrl(baseUrl?: string): string {
@@ -189,7 +196,7 @@ export async function resilientHttpRequest(options: {
     };
   }
 
-  // Fallback for Web preview / Expo Go where DealForgeHttpModule is not bundled
+  // Fallback for Web preview / Expo Go where TactAIHttpModule is not bundled
   const controller = new AbortController();
   const timeoutMs = options.readTimeout ?? 60000;
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -327,7 +334,9 @@ export async function diagnoseGeminiNetwork(
           geoBlocked,
           detail: res.ok
             ? "HTTP " + res.status + " 连通正常"
-            : mapHttpErrorMessage(res.status, res.body).slice(0, 120),
+            : res.status === 401 || res.status === 403
+              ? "HTTP " + res.status + " 网络已通（密钥未填或无权限）"
+              : mapHttpErrorMessage(res.status, res.body).slice(0, 120),
         },
       ],
     };

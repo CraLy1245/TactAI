@@ -17,12 +17,21 @@ import {
 } from "../types";
 
 const KEYS = {
-  scenarios: "@dealforge/db/scenarios",
-  sessions: "@dealforge/db/sessions",
-  messages: "@dealforge/db/messages",
-  reviews: "@dealforge/db/reviews",
-  playbook: "@dealforge/db/playbook",
-  seeded: "@dealforge/db/seeded_v2",
+  scenarios: "@tactai/db/scenarios",
+  sessions: "@tactai/db/sessions",
+  messages: "@tactai/db/messages",
+  reviews: "@tactai/db/reviews",
+  playbook: "@tactai/db/playbook",
+  seeded: "@tactai/db/seeded_v2",
+};
+
+const LEGACY_KEYS: Record<string, string> = {
+  [KEYS.scenarios]: "@dealforge/db/scenarios",
+  [KEYS.sessions]: "@dealforge/db/sessions",
+  [KEYS.messages]: "@dealforge/db/messages",
+  [KEYS.reviews]: "@dealforge/db/reviews",
+  [KEYS.playbook]: "@dealforge/db/playbook",
+  [KEYS.seeded]: "@dealforge/db/seeded_v2",
 };
 
 interface StoredSession {
@@ -95,7 +104,18 @@ function makeId(prefix: string): string {
 
 async function readList<T>(key: string): Promise<T[]> {
   try {
-    const raw = await AsyncStorage.getItem(key);
+    let raw = await AsyncStorage.getItem(key);
+    if (!raw) {
+      const legacyKey = LEGACY_KEYS[key];
+      if (legacyKey) {
+        const legacyRaw = await AsyncStorage.getItem(legacyKey);
+        if (legacyRaw) {
+          raw = legacyRaw;
+          // Migrate legacy payload lazily into @tactai/* namespace
+          AsyncStorage.setItem(key, legacyRaw).catch(() => {});
+        }
+      }
+    }
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? (parsed as T[]) : [];
@@ -125,7 +145,9 @@ async function ensureSeeded(): Promise<void> {
   if (!initPromise) {
     initPromise = (async () => {
       try {
-        const seeded = await AsyncStorage.getItem(KEYS.seeded);
+        const seeded =
+          (await AsyncStorage.getItem(KEYS.seeded)) ||
+          (await AsyncStorage.getItem(LEGACY_KEYS[KEYS.seeded]));
         if (!seeded) {
           const existingPlaybook = await readList<PlaybookItem>(KEYS.playbook);
           if (existingPlaybook.length === 0) {
@@ -142,6 +164,8 @@ async function ensureSeeded(): Promise<void> {
             }));
             await writeList(KEYS.playbook, items);
           }
+          await AsyncStorage.setItem(KEYS.seeded, "1");
+        } else {
           await AsyncStorage.setItem(KEYS.seeded, "1");
         }
       } catch {
@@ -348,13 +372,23 @@ export const localStore = {
 
     const scenarioMap = new Map(scenarios.map((s) => [s.id, s]));
     const reviewMap = new Map(reviews.map((r) => [r.sessionId, r]));
+    const roleRank = (role: ChatMessage["role"]) =>
+      role === "system" ? -1 : role === "user" ? 0 : 1;
     const lastMsgMap = new Map<string, ChatMessage>();
     for (const msg of messages) {
       const prev = lastMsgMap.get(msg.sessionId);
       if (
         !prev ||
         msg.turnIndex > prev.turnIndex ||
-        (msg.turnIndex === prev.turnIndex && msg.bubbleIndex > prev.bubbleIndex)
+        (msg.turnIndex === prev.turnIndex &&
+          roleRank(msg.role) > roleRank(prev.role)) ||
+        (msg.turnIndex === prev.turnIndex &&
+          roleRank(msg.role) === roleRank(prev.role) &&
+          msg.bubbleIndex > prev.bubbleIndex) ||
+        (msg.turnIndex === prev.turnIndex &&
+          roleRank(msg.role) === roleRank(prev.role) &&
+          msg.bubbleIndex === prev.bubbleIndex &&
+          msg.createdAt.localeCompare(prev.createdAt) > 0)
       ) {
         lastMsgMap.set(msg.sessionId, msg);
       }
@@ -401,11 +435,14 @@ export const localStore = {
     if (!scenario) {
       throw new Error("对应谈判场景已被删除");
     }
+    const roleRank = (role: ChatMessage["role"]) =>
+      role === "system" ? -1 : role === "user" ? 0 : 1;
     const sessionMessages = messages
       .filter((m) => m.sessionId === id)
       .sort(
         (a, b) =>
           a.turnIndex - b.turnIndex ||
+          roleRank(a.role) - roleRank(b.role) ||
           a.bubbleIndex - b.bubbleIndex ||
           a.createdAt.localeCompare(b.createdAt)
       );
@@ -505,6 +542,7 @@ export const localStore = {
         ),
       };
 
+      session.status = "active";
       session.metrics = nextMetrics;
       session.lastDelta = input.stateDelta;
       session.lastDodgedQuestions = input.dodgedQuestions;
@@ -662,6 +700,7 @@ export const localStore = {
     return {
       scenarios: scenarios.length,
       sessions: sessions.length,
+      activeSessions: sessions.filter((s) => s.status === "active").length,
       reports: reviews.length,
       playbook: playbook.length,
     };

@@ -106,7 +106,7 @@ const styles = StyleSheet.create({
   bar: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#161616",
+    backgroundColor: theme.colors.bgElevated,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: theme.colors.border,
     paddingHorizontal: 10,
@@ -146,6 +146,7 @@ const styles = StyleSheet.create({
   value: {
     fontSize: 11,
     fontWeight: "700",
+    fontVariant: ["tabular-nums"],
   },
   deltaPill: {
     borderRadius: 4,
@@ -155,11 +156,12 @@ const styles = StyleSheet.create({
   deltaText: {
     fontSize: 9,
     fontWeight: "700",
+    fontVariant: ["tabular-nums"],
   },
   track: {
     height: 3,
     borderRadius: 2,
-    backgroundColor: "#2B2B2B",
+    backgroundColor: "#232530",
     overflow: "hidden",
   },
   fill: {

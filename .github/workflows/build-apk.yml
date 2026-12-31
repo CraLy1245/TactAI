@@ -81,7 +81,7 @@ jobs:
 
           ARCH="${INPUT_ARCH:-arm64-v8a}"
           TAG="v$VERSION"
-          APK_NAME="DealForge-Mobile-v$VERSION.apk"
+          APK_NAME="TactAI-v$VERSION.apk"
 
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
@@ -110,7 +110,7 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          trap 'rm -f android/app/dealforge-release.jks' EXIT
+          trap 'rm -f android/app/tactai-release.jks' EXIT
 
           npx expo prebuild --platform android --clean --no-install
           CONFIG_OUT=$(node scripts/configure-android-release.mjs)
@@ -124,7 +124,7 @@ jobs:
           cd ..
 
           cp android/app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/$APK_NAME"
-          rm -f android/app/dealforge-release.jks
+          rm -f android/app/tactai-release.jks
 
           cd "$GITHUB_WORKSPACE"
           sha256sum "$APK_NAME" > "${APK_NAME}.sha256"
@@ -140,7 +140,7 @@ jobs:
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: DealForge-Mobile-APK-${{ steps.meta.outputs.tag }}
+          name: TactAI-APK-${{ steps.meta.outputs.tag }}
           path: |
             ${{ steps.meta.outputs.apk_name }}
             ${{ steps.meta.outputs.apk_name }}.sha256
@@ -169,7 +169,7 @@ jobs:
           fi
 
           cat > /tmp/release-notes.md <<EOF
-          DealForge Mobile ${TAG} Android 安装包
+          TactAI ${TAG} Android 安装包
 
           - 文件：\`${APK_NAME}\`
           - 版本号：\`${VERSION}\`（\`versionCode=${VERSION_CODE}\`）
@@ -177,7 +177,7 @@ jobs:
           - 签名方式：${SIGNING_LABEL}
           - SHA256：\`${SHA256}\`
 
-          安装后可直接在手机本地离线演示全部功能，无需部署外部后端。如需接入在线 Gemini 模型，请进入底部 话术设置，切换到 名片与设置，填写你的 Gemini API Key，并可点击 一键网络诊断 自动探测本机代理端口（Karing、Clash、v2rayNG、NekoBox）。
+          安装后可直接在手机本地离线演示全部功能，无需部署外部后端。如需接入在线 Gemini 模型，请进入底部 话术设置，切换到 模型 填写 Gemini API Key，并在 网络 页点击 一键网络诊断 自动探测本机代理端口（Karing、Clash、v2rayNG、NekoBox）。
           EOF
 
           sed -i 's/^          //' /tmp/release-notes.md
@@ -186,7 +186,7 @@ jobs:
             if [ "$OVERWRITE_RELEASE" = "true" ]; then
               echo "Release $TAG exists; overwriting APK assets and notes."
               gh release upload "$TAG" "$APK_NAME" "${APK_NAME}.sha256" --clobber
-              gh release edit "$TAG" --title "DealForge Mobile ${TAG}" --notes-file /tmp/release-notes.md --latest
+              gh release edit "$TAG" --title "TactAI ${TAG}" --notes-file /tmp/release-notes.md --latest
             else
               echo "Release $TAG already exists. Bump apps/mobile/app.json expo.version or push a new vX.Y.Z tag to publish a new Release."
             fi
@@ -200,6 +200,6 @@ jobs:
 
           gh release create "$TAG" "$APK_NAME" "${APK_NAME}.sha256" \
             "${TARGET_ARGS[@]}" \
-            --title "DealForge Mobile ${TAG}" \
+            --title "TactAI ${TAG}" \
             --notes-file /tmp/release-notes.md \
             --generate-notes

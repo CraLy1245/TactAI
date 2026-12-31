@@ -14,14 +14,14 @@ const javaPkgDir = path.join(
   "main",
   "java",
   "com",
-  "dealforge",
+  "tactai",
   "mobile"
 );
 const mainAppKtPath = path.join(javaPkgDir, "MainApplication.kt");
-const keystorePath = path.join(androidDir, "app", "dealforge-release.jks");
+const keystorePath = path.join(androidDir, "app", "tactai-release.jks");
 
-const version = (process.env.VERSION || "1.0.0").trim();
-const versionCodeRaw = Number(process.env.VERSION_CODE || "10000");
+const version = (process.env.VERSION || "1.1.0").trim();
+const versionCodeRaw = Number(process.env.VERSION_CODE || "10100");
 if (!Number.isInteger(versionCodeRaw) || versionCodeRaw < 1) {
   throw new Error(`Invalid VERSION_CODE: ${process.env.VERSION_CODE}`);
 }
@@ -62,10 +62,10 @@ if (/^org\.gradle\.jvmargs=/m.test(props)) {
 }
 fs.writeFileSync(gradlePropsPath, props);
 
-// 3. Inject native DealForgeHttp React Native module (pure-TCP + local proxy probing, adapted from Numa)
+// 3. Inject native TactAIHttp React Native module (pure-TCP + local proxy probing, adapted from Numa)
 fs.mkdirSync(javaPkgDir, { recursive: true });
 
-const dealForgeHttpModuleJava = `package com.dealforge.mobile;
+const tactAIHttpModuleJava = `package com.tactai.mobile;
 
 import androidx.annotation.NonNull;
 import com.facebook.react.bridge.Arguments;
@@ -96,20 +96,20 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-public class DealForgeHttpModule extends ReactContextBaseJavaModule {
+public class TactAIHttpModule extends ReactContextBaseJavaModule {
   private static final int MAX_BODY_BYTES = 12 * 1024 * 1024;
   private final ExecutorService executor = Executors.newCachedThreadPool();
   private final ConcurrentHashMap<String, ProxySpec> hostProxyCache =
       new ConcurrentHashMap<>();
 
-  public DealForgeHttpModule(@NonNull ReactApplicationContext reactContext) {
+  public TactAIHttpModule(@NonNull ReactApplicationContext reactContext) {
     super(reactContext);
   }
 
   @Override
   @NonNull
   public String getName() {
-    return "DealForgeHttp";
+    return "TactAIHttp";
   }
 
   @Override
@@ -599,7 +599,13 @@ public class DealForgeHttpModule extends ReactContextBaseJavaModule {
                       "detail",
                       "HTTP " + payload.status + " 触发 Google 地区限制 (请换日本、美国或新加坡节点)");
                 } else if (stepOk) {
-                  step.putString("detail", "HTTP " + payload.status + " 连通正常");
+                  if (payload.status == 401 || payload.status == 403) {
+                    step.putString(
+                        "detail",
+                        "HTTP " + payload.status + " 网络已通（API Key 未填或鉴权未过）");
+                  } else {
+                    step.putString("detail", "HTTP " + payload.status + " 连通正常");
+                  }
                   if (firstWinner == null) {
                     firstWinner = spec;
                   }
@@ -643,7 +649,7 @@ public class DealForgeHttpModule extends ReactContextBaseJavaModule {
 }
 `;
 
-const dealForgeHttpPackageJava = `package com.dealforge.mobile;
+const tactAIHttpPackageJava = `package com.tactai.mobile;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -655,13 +661,13 @@ import com.facebook.react.module.model.ReactModuleInfoProvider;
 import java.util.HashMap;
 import java.util.Map;
 
-public class DealForgeHttpPackage extends BaseReactPackage {
+public class TactAIHttpPackage extends BaseReactPackage {
   @Nullable
   @Override
   public NativeModule getModule(
       @NonNull String name, @NonNull ReactApplicationContext reactContext) {
-    if ("DealForgeHttp".equals(name)) {
-      return new DealForgeHttpModule(reactContext);
+    if ("TactAIHttp".equals(name)) {
+      return new TactAIHttpModule(reactContext);
     }
     return null;
   }
@@ -672,10 +678,10 @@ public class DealForgeHttpPackage extends BaseReactPackage {
     return () -> {
       Map<String, ReactModuleInfo> map = new HashMap<>();
       map.put(
-          "DealForgeHttp",
+          "TactAIHttp",
           new ReactModuleInfo(
-              "DealForgeHttp",
-              DealForgeHttpModule.class.getName(),
+              "TactAIHttp",
+              TactAIHttpModule.class.getName(),
               false,
               false,
               false,
@@ -686,29 +692,29 @@ public class DealForgeHttpPackage extends BaseReactPackage {
 }
 `;
 
-fs.writeFileSync(path.join(javaPkgDir, "DealForgeHttpModule.java"), dealForgeHttpModuleJava);
-fs.writeFileSync(path.join(javaPkgDir, "DealForgeHttpPackage.java"), dealForgeHttpPackageJava);
+fs.writeFileSync(path.join(javaPkgDir, "TactAIHttpModule.java"), tactAIHttpModuleJava);
+fs.writeFileSync(path.join(javaPkgDir, "TactAIHttpPackage.java"), tactAIHttpPackageJava);
 
-// Register DealForgeHttpPackage in MainApplication.kt
+// Register TactAIHttpPackage in MainApplication.kt
 if (!fs.existsSync(mainAppKtPath)) {
   throw new Error(`Could not find MainApplication.kt at ${mainAppKtPath}`);
 }
 let mainAppKt = fs.readFileSync(mainAppKtPath, "utf8");
-if (!mainAppKt.includes("DealForgeHttpPackage()")) {
+if (!mainAppKt.includes("TactAIHttpPackage()")) {
   const pkgPattern = /(PackageList\(this\)\.packages\.apply\s*\{)/;
   if (!pkgPattern.test(mainAppKt)) {
     throw new Error("Could not find PackageList(this).packages.apply block in MainApplication.kt");
   }
-  mainAppKt = mainAppKt.replace(pkgPattern, "$1\n          add(DealForgeHttpPackage())");
+  mainAppKt = mainAppKt.replace(pkgPattern, "$1\n          add(TactAIHttpPackage())");
   fs.writeFileSync(mainAppKtPath, mainAppKt);
 }
 
-// Preserve DealForgeHttpModule / DealForgeHttpPackage under R8 release minification
+// Preserve TactAIHttpModule / TactAIHttpPackage under R8 release minification
 if (fs.existsSync(proguardPath)) {
   let proguard = fs.readFileSync(proguardPath, "utf8");
-  const keepRule = "-keep class com.dealforge.mobile.** { *; }";
+  const keepRule = "-keep class com.tactai.mobile.** { *; }";
   if (!proguard.includes(keepRule)) {
-    proguard += `\n# DealForge native HTTP proxy module\n${keepRule}\n`;
+    proguard += `\n# TactAI native HTTP proxy module\n${keepRule}\n`;
     fs.writeFileSync(proguardPath, proguard);
   }
 }
@@ -730,13 +736,13 @@ if (hasReleaseKeystore) {
   fs.writeFileSync(keystorePath, Buffer.from(ksBase64, "base64"));
 
   const releaseSigningBlock = `        release {
-            storeFile file('dealforge-release.jks')
+            storeFile file('tactai-release.jks')
             storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
             keyAlias System.getenv("ANDROID_KEY_ALIAS")
             keyPassword System.getenv("ANDROID_KEY_PASSWORD")
         }`;
 
-  if (!/signingConfigs\s*\{[\s\S]*?dealforge-release\.jks/.test(appGradle)) {
+  if (!/signingConfigs\s*\{[\s\S]*?tactai-release\.jks/.test(appGradle)) {
     const inserted = appGradle.replace(
       /(signingConfigs\s*\{)/,
       `$1\n${releaseSigningBlock}`
@@ -770,6 +776,6 @@ if (hasReleaseKeystore) {
 
 fs.writeFileSync(appGradlePath, appGradle);
 console.log(
-  `Configured Android release build: version=${version} versionCode=${versionCode} arch=${architectures} nativeHttp=DealForgeHttp`
+  `Configured Android release build: version=${version} versionCode=${versionCode} arch=${architectures} nativeHttp=TactAIHttp`
 );
 console.log(`SIGNING_MODE=${signingMode}`);

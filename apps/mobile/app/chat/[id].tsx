@@ -11,7 +11,6 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -25,6 +24,7 @@ import { CoachSheet } from "../../src/components/CoachSheet";
 import { DodgeAlertBanner } from "../../src/components/DodgeAlertBanner";
 import { MetricBar } from "../../src/components/MetricBar";
 import { useAppSettings } from "../../src/context/AppSettingsContext";
+import { isGeminiConfigured } from "../../src/engine/aiEngine";
 import { theme } from "../../src/theme";
 import type {
   ChatMessage,
@@ -40,8 +40,10 @@ import { copyText, triggerHaptic } from "../../src/utils/native";
 export default function ChatArenaScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const insets = useSafeAreaInsets();
-  const { sellerProfile, showToast } = useAppSettings();
+  const { aiConfig, sellerProfile, refreshStorageStats, showToast } =
+    useAppSettings();
   const scrollRef = useRef<any>(null);
+  const hasApiKey = isGeminiConfigured(aiConfig);
 
   const [session, setSession] = useState<SessionDetail | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -77,12 +79,13 @@ export default function ChatArenaScreen() {
       setLastDelta(data.session.lastDelta || null);
       setDodged(data.session.lastDodgedQuestions || []);
       setMode(data.session.mode);
+      refreshStorageStats();
     } catch (err) {
       showToast(err instanceof Error ? err.message : "会话加载失败", "error");
     } finally {
       setLoading(false);
     }
-  }, [id, showToast]);
+  }, [id, refreshStorageStats, showToast]);
 
   useEffect(() => {
     loadSession();
@@ -93,7 +96,7 @@ export default function ChatArenaScreen() {
       scrollRef.current?.scrollToEnd({ animated: true });
     }, 80);
     return () => clearTimeout(t);
-  }, [messages.length, sending, expandedOsIds]);
+  }, [messages.length, sending]);
 
   const toggleMode = async () => {
     if (!session) return;
@@ -103,7 +106,9 @@ export default function ChatArenaScreen() {
     try {
       await api.updateSessionMode(session.id, next);
       showToast(
-        next === "training" ? "已切回训练模式（可偷看内心 OS）" : "已开启盲测模式（隐藏数值与内心 OS）",
+        next === "training"
+          ? "已切回训练模式（可偷看内心 OS）"
+          : "已开启盲测模式（隐藏数值与内心 OS）",
         "info"
       );
     } catch {
@@ -156,11 +161,13 @@ export default function ChatArenaScreen() {
         prev
           ? {
               ...prev,
+              status: "active",
               turnCount: prev.turnCount + 1,
               stageStatus: res.turnResult.stage_status,
             }
           : prev
       );
+      refreshStorageStats();
 
       const guardSpike = res.turnResult.state_delta.guard >= 10;
       const hasDodge = (res.turnResult.dodged_questions || []).length > 0;
@@ -205,9 +212,21 @@ export default function ChatArenaScreen() {
 
   const handleEndAndReview = async () => {
     if (!session || reviewing) return;
+    if (session.status === "completed" && session.review) {
+      router.push(`/report/${session.id}`);
+      return;
+    }
+    if (session.turnCount === 0) {
+      showToast("至少先发 1 条消息再结束复盘", "warning");
+      return;
+    }
     setReviewing(true);
     try {
-      await api.generateReview(session.id);
+      const rev = await api.generateReview(session.id);
+      setSession((prev) =>
+        prev ? { ...prev, status: "completed", review: rev.review } : prev
+      );
+      await refreshStorageStats();
       triggerHaptic("success");
       router.push(`/report/${session.id}`);
     } catch (err) {
@@ -237,10 +256,12 @@ export default function ChatArenaScreen() {
     );
   }
 
+  const alreadyReviewed = session.status === "completed" && Boolean(session.review);
+
   return (
     <KeyboardAvoidingView
       style={styles.container}
-      behavior={Platform.OS === "ios" ? "padding" : undefined}
+      behavior="padding"
     >
       {/* WeChat-style Top Navigation Bar */}
       <View style={[styles.header, { paddingTop: Math.max(insets.top, 8) }]}>
@@ -287,7 +308,11 @@ export default function ChatArenaScreen() {
         </Pressable>
 
         <Pressable
-          style={[styles.reviewBtn, reviewing && { opacity: 0.65 }]}
+          style={[
+            styles.reviewBtn,
+            alreadyReviewed && { backgroundColor: theme.colors.primaryDark },
+            reviewing && { opacity: 0.65 },
+          ]}
           disabled={reviewing}
           onPress={handleEndAndReview}
         >
@@ -296,7 +321,9 @@ export default function ChatArenaScreen() {
           ) : (
             <>
               <Flag size={11} color="#FFFFFF" />
-              <Text style={styles.reviewText}>结束并复盘</Text>
+              <Text style={styles.reviewText}>
+                {alreadyReviewed ? "查看复盘" : "结束并复盘"}
+              </Text>
             </>
           )}
         </Pressable>
@@ -323,6 +350,11 @@ export default function ChatArenaScreen() {
         keyboardShouldPersistTaps="handled"
       >
         <View style={styles.systemPill}>
+          {!hasApiKey ? (
+            <View style={styles.demoTag}>
+              <Text style={styles.demoTagText}>演示</Text>
+            </View>
+          ) : null}
           <Text style={styles.systemText}>
             {session.scenario.difficulty}，{session.scenario.title}
             {mode === "training" ? "（点对方消息可看真实想法）" : ""}
@@ -572,17 +604,38 @@ const styles = StyleSheet.create({
     paddingBottom: 22,
   },
   systemPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    flexWrap: "wrap",
+    gap: 6,
     alignSelf: "center",
-    backgroundColor: "#1F1F1F",
-    borderRadius: 6,
+    backgroundColor: theme.colors.surface,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    borderRadius: 8,
     paddingHorizontal: 10,
-    paddingVertical: 4,
+    paddingVertical: 5,
     maxWidth: "92%",
+  },
+  demoTag: {
+    backgroundColor: theme.colors.goldMuted,
+    borderWidth: 1,
+    borderColor: theme.colors.goldBorder,
+    borderRadius: 4,
+    paddingHorizontal: 5,
+    paddingVertical: 1,
+  },
+  demoTagText: {
+    color: theme.colors.gold,
+    fontSize: 9.5,
+    fontWeight: "700",
   },
   systemText: {
     color: theme.colors.textTertiary,
     fontSize: 11,
     textAlign: "center",
+    flexShrink: 1,
   },
   oppGroup: {
     alignItems: "flex-start",

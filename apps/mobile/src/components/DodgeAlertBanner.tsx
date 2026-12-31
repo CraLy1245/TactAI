@@ -50,7 +50,7 @@ const styles = StyleSheet.create({
   container: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#2A1515",
+    backgroundColor: "#1D1012",
     borderBottomWidth: 1,
     borderBottomColor: theme.colors.dangerBorder,
     paddingLeft: 12,

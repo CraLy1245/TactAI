@@ -148,6 +148,38 @@ function extractInteractionText(rawBody: string): string {
   throw new Error("Gemini 返回内容为空");
 }
 
+function extractBalancedJsonObject(text: string): string | null {
+  const start = text.indexOf("{");
+  if (start < 0) return null;
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = start; i < text.length; i++) {
+    const ch = text[i];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === "\\") {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+    } else if (ch === "{") {
+      depth += 1;
+    } else if (ch === "}") {
+      depth -= 1;
+      if (depth === 0) {
+        return text.slice(start, i + 1);
+      }
+    }
+  }
+  return null;
+}
+
 function parseJsonResponse<T>(rawText: string | null | undefined, label: string): T {
   if (!rawText || !rawText.trim()) {
     throw new Error(`Gemini 返回为空 (${label})`);
@@ -158,7 +190,100 @@ function parseJsonResponse<T>(rawText: string | null | undefined, label: string)
     .replace(/^```\s*/i, "")
     .replace(/\s*```$/i, "")
     .trim();
-  return JSON.parse(cleaned) as T;
+  try {
+    return JSON.parse(cleaned) as T;
+  } catch {
+    const extracted = extractBalancedJsonObject(cleaned);
+    if (extracted) {
+      return JSON.parse(extracted) as T;
+    }
+    throw new Error(`Gemini 返回 JSON 格式异常 (${label})`);
+  }
+}
+
+export async function testGeminiConnection(cfg: AIConfig = activeAIConfig): Promise<{
+  ok: boolean;
+  latencyMs: number;
+  model: string;
+  transport: string;
+  message: string;
+}> {
+  const clean = sanitizeAIConfig(cfg);
+  const apiKey = clean.apiKey.trim();
+  const model = clean.fastModel.trim();
+  if (!apiKey) {
+    return {
+      ok: false,
+      latencyMs: 0,
+      model,
+      transport: "none",
+      message: "请先填写 Gemini API Key 再测试连通",
+    };
+  }
+  const url = buildGeminiInteractionsUrl(clean.baseUrl);
+  const t0 = Date.now();
+  try {
+    const genConfig: Record<string, unknown> = {
+      max_output_tokens: 1024,
+    };
+    if (model.toLowerCase().includes("helium")) {
+      genConfig.thinking_level = "low";
+    }
+    const res = await resilientHttpRequest({
+      url,
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": apiKey,
+        "Api-Revision": "2026-05-20",
+      },
+      body: JSON.stringify({
+        model,
+        store: false,
+        input: "Return JSON with ok set to true.",
+        response_format: {
+          type: "text",
+          mime_type: "application/json",
+          schema: {
+            type: "object",
+            properties: { ok: { type: "boolean" } },
+            required: ["ok"],
+          },
+        },
+        generation_config: genConfig,
+      }),
+      connectTimeout: 10000,
+      readTimeout: 30000,
+    });
+    const latencyMs = Math.max(0, Date.now() - t0);
+    if (!res.ok) {
+      return {
+        ok: false,
+        latencyMs,
+        model,
+        transport: res.transport,
+        message: mapHttpErrorMessage(res.status, res.body),
+      };
+    }
+    const text = extractInteractionText(res.body);
+    parseJsonResponse<{ ok: boolean }>(text, "testGeminiConnection");
+    return {
+      ok: true,
+      latencyMs,
+      model,
+      transport: res.transport,
+      message: `连接成功 (${latencyMs}ms，通道 ${res.transport})`,
+    };
+  } catch (err) {
+    const latencyMs = Math.max(0, Date.now() - t0);
+    return {
+      ok: false,
+      latencyMs,
+      model,
+      transport: "error",
+      message: err instanceof Error ? err.message : String(err),
+    };
+  }
 }
 
 async function callGeminiStructured<T>(params: {
@@ -174,11 +299,22 @@ async function callGeminiStructured<T>(params: {
   maxOutputTokens: number;
   label: string;
   readTimeout?: number;
+  interactiveLowThinking?: boolean;
 }): Promise<T> {
   const cfg = activeAIConfig;
   const apiKey = cfg.apiKey.trim();
   if (!apiKey) {
-    throw new Error("未配置 Gemini API Key，请在名片与设置中填写后再试");
+    throw new Error("未配置 Gemini API Key，请在话术设置的模型页填写后再试");
+  }
+
+  const generationConfig: Record<string, unknown> = {
+    max_output_tokens: params.maxOutputTokens,
+  };
+  if (
+    params.interactiveLowThinking &&
+    params.model.toLowerCase().includes("helium")
+  ) {
+    generationConfig.thinking_level = "low";
   }
 
   const url = buildGeminiInteractionsUrl(cfg.baseUrl);
@@ -200,9 +336,7 @@ async function callGeminiStructured<T>(params: {
         mime_type: "application/json",
         schema: params.schema,
       },
-      generation_config: {
-        max_output_tokens: params.maxOutputTokens,
-      },
+      generation_config: generationConfig,
     }),
     connectTimeout: 10000,
     readTimeout: params.readTimeout ?? 120000,
@@ -585,7 +719,7 @@ export async function generateOpponentTurn(params: {
 
   const { scenario, history, userMessage, currentMetrics, sellerProfile } = params;
 
-  const systemInstruction = `你是 DealForge 跨境供应链谈判练习中的工厂或供应商角色，正在微信上与一名亚马逊卖家对话。
+  const systemInstruction = `你是 TactAI 跨境供应链谈判练习中的工厂或供应商角色，正在微信上与一名亚马逊卖家对话。
 你的角色：${scenario.opponentName}（${scenario.opponentCompany}，${scenario.opponentRole}）
 人设与说话风格：${scenario.persona}
 交易背景：${scenario.dealContext}
@@ -630,7 +764,8 @@ ${formatTranscript(history)}
     systemInstruction,
     input: prompt,
     schema: OPPONENT_TURN_SCHEMA,
-    maxOutputTokens: 1400,
+    maxOutputTokens: 32768,
+    interactiveLowThinking: true,
     label: "generateOpponentTurn",
   });
 
@@ -709,7 +844,8 @@ ${formatTranscript((params.history || []).slice(-8))}
     systemInstruction,
     input: prompt,
     schema: DRAFT_CHECK_SCHEMA,
-    maxOutputTokens: 1500,
+    maxOutputTokens: 32768,
+    interactiveLowThinking: true,
     label: "analyzeDraftCheck",
   });
 
@@ -784,7 +920,7 @@ ${params.messages
       systemInstruction,
       input: prompt,
       schema: REVIEW_REPORT_SCHEMA,
-      maxOutputTokens: 2800,
+      maxOutputTokens: 32768,
       label: "generateReviewReport",
       readTimeout: 150000,
     });
@@ -800,7 +936,7 @@ ${params.messages
         systemInstruction,
         input: prompt,
         schema: REVIEW_REPORT_SCHEMA,
-        maxOutputTokens: 2400,
+        maxOutputTokens: 32768,
         label: "generateReviewReportFallback",
       });
     } else {
@@ -898,7 +1034,7 @@ export async function analyzeWeChatScreenshots(params: {
     systemInstruction,
     input: inputParts,
     schema: SCREENSHOT_ANALYSIS_SCHEMA,
-    maxOutputTokens: 2400,
+    maxOutputTokens: 32768,
     label: "analyzeWeChatScreenshots",
     readTimeout: 150000,
   });
@@ -959,7 +1095,8 @@ ${params.excludeTitles?.length ? `请避开以下已出现过的标题：${param
     systemInstruction,
     input: prompt,
     schema: SCENARIO_DRAFT_SCHEMA,
-    maxOutputTokens: 1800,
+    maxOutputTokens: 32768,
+    interactiveLowThinking: true,
     label: "generateRandomScenario",
   });
 
@@ -1010,7 +1147,8 @@ ${transcript}
     systemInstruction,
     input: prompt,
     schema: CUSTOMIZE_CHAT_SCHEMA,
-    maxOutputTokens: 2000,
+    maxOutputTokens: 32768,
+    interactiveLowThinking: true,
     label: "customizeScenarioChat",
   });
 

@@ -15,6 +15,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api } from "../src/api/client";
 import { useAppSettings } from "../src/context/AppSettingsContext";
+import { isGeminiConfigured } from "../src/engine/aiEngine";
 import { getDifficultyBadgeStyle, theme } from "../src/theme";
 import type { BuilderChatMessage, ScenarioDraft } from "../src/types";
 import { triggerHaptic } from "../src/utils/native";
@@ -33,8 +34,10 @@ const INITIAL_GREETING: BuilderChatMessage = {
 
 export default function ScenarioBuilderScreen() {
   const insets = useSafeAreaInsets();
-  const { sellerProfile, showToast } = useAppSettings();
+  const { aiConfig, sellerProfile, refreshStorageStats, showToast } =
+    useAppSettings();
   const scrollRef = useRef<any>(null);
+  const hasApiKey = isGeminiConfigured(aiConfig);
 
   const [messages, setMessages] = useState<BuilderChatMessage[]>([
     INITIAL_GREETING,
@@ -58,7 +61,7 @@ export default function ScenarioBuilderScreen() {
   const sendConversation = async (
     nextMessages: BuilderChatMessage[],
     forceGenerate = false
-  ) => {
+  ): Promise<boolean> => {
     setSending(true);
     try {
       const { result } = await api.customizeScenarioChat({
@@ -77,8 +80,10 @@ export default function ScenarioBuilderScreen() {
         setDraft(result.scenarioDraft);
         triggerHaptic("success");
       }
+      return true;
     } catch (err) {
       showToast(err instanceof Error ? err.message : "生成失败，请重试", "error");
+      return false;
     } finally {
       setSending(false);
     }
@@ -87,10 +92,18 @@ export default function ScenarioBuilderScreen() {
   const handleSend = async (presetText?: string) => {
     const text = (presetText ?? input).trim();
     if (!text || sending) return;
+    const prevMessages = messages;
     setInput("");
-    const next: BuilderChatMessage[] = [...messages, { role: "user", content: text }];
+    const next: BuilderChatMessage[] = [
+      ...prevMessages,
+      { role: "user", content: text },
+    ];
     setMessages(next);
-    await sendConversation(next, false);
+    const ok = await sendConversation(next, false);
+    if (!ok) {
+      setMessages(prevMessages);
+      setInput(text);
+    }
   };
 
   const handleForceGenerate = async () => {
@@ -110,6 +123,7 @@ export default function ScenarioBuilderScreen() {
         opponentName: draft.opponentName,
         opponentRole: draft.opponentRole,
         opponentCompany: draft.opponentCompany,
+        opponentAvatar: draft.opponentAvatar,
         persona: draft.persona,
         dealContext: draft.dealContext,
         hiddenTraps: draft.hiddenTraps,
@@ -126,6 +140,7 @@ export default function ScenarioBuilderScreen() {
         mode: "training",
         sellerProfile,
       });
+      await refreshStorageStats();
       triggerHaptic("success");
       router.replace(`/chat/${session.id}`);
     } catch (err) {
@@ -140,8 +155,16 @@ export default function ScenarioBuilderScreen() {
   return (
     <KeyboardAvoidingView
       style={styles.container}
-      behavior={Platform.OS === "ios" ? "padding" : undefined}
+      behavior="padding"
+      keyboardVerticalOffset={Platform.OS === "ios" ? 90 : 80}
     >
+      {!hasApiKey ? (
+        <View style={styles.demoNotice}>
+          <Text style={styles.demoNoticeText}>
+            当前为本地演示模式，基于关键词生成场景草案。填写 Gemini 密钥后可自由对话定制。
+          </Text>
+        </View>
+      ) : null}
       <ScrollView
         ref={scrollRef}
         style={styles.chatArea}
@@ -335,6 +358,19 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: theme.colors.bg,
+  },
+  demoNotice: {
+    backgroundColor: "rgba(240, 185, 11, 0.1)",
+    borderBottomWidth: 1,
+    borderBottomColor: theme.colors.goldBorder,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+  },
+  demoNoticeText: {
+    color: theme.colors.gold,
+    fontSize: 11,
+    lineHeight: 16,
+    textAlign: "center",
   },
   chatArea: {
     flex: 1,
