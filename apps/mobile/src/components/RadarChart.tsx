@@ -6,7 +6,7 @@ import Svg, {
   Polygon,
   Text as SvgText,
 } from "react-native-svg";
-import { theme } from "../theme";
+import { useAppTheme } from "../theme";
 import type { DimensionScore } from "../types";
 
 const SHORT_LABELS: Record<string, string> = {
@@ -24,6 +24,7 @@ interface RadarChartProps {
 }
 
 export function RadarChart({ dimensions, size = 280 }: RadarChartProps) {
+  const theme = useAppTheme();
   const cx = size / 2;
   const cy = size / 2;
   const maxRadius = size * 0.31;
@@ -72,8 +73,8 @@ export function RadarChart({ dimensions, size = 280 }: RadarChartProps) {
           <Polygon
             key={lv}
             points={ringPoints(lv)}
-            fill={lv === 1 ? "rgba(255,255,255,0.02)" : "none"}
-            stroke={lv === 1 ? "#383842" : "#27272E"}
+            fill={lv === 1 ? theme.colors.chartRadarRingFill : "none"}
+            stroke={lv === 1 ? theme.colors.chartAxis : theme.colors.chartGrid}
             strokeWidth={lv === 1 ? 1.2 : 1}
           />
         ))}
@@ -87,7 +88,7 @@ export function RadarChart({ dimensions, size = 280 }: RadarChartProps) {
               y1={cy}
               x2={outer.x}
               y2={outer.y}
-              stroke="#27272E"
+              stroke={theme.colors.chartGrid}
               strokeWidth={1}
             />
           );
@@ -95,7 +96,7 @@ export function RadarChart({ dimensions, size = 280 }: RadarChartProps) {
 
         <Polygon
           points={dataPolygon}
-          fill="rgba(7, 193, 96, 0.24)"
+          fill={theme.colors.chartRadarFill}
           stroke={theme.colors.primary}
           strokeWidth={2}
         />
@@ -128,7 +129,7 @@ export function RadarChart({ dimensions, size = 280 }: RadarChartProps) {
               <SvgText
                 x={lp.x}
                 y={lp.y + yOffset - 6}
-                fill="#CCCCCC"
+                fill={theme.colors.textSecondary}
                 fontSize={11}
                 fontWeight="600"
                 textAnchor={textAnchor}

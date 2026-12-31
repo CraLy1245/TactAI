@@ -1,7 +1,7 @@
 import { EyeOff } from "lucide-react-native";
 import React from "react";
 import { StyleSheet, Text, View } from "react-native";
-import { theme } from "../theme";
+import { useAppTheme, useThemedStyles, type AppTheme } from "../theme";
 import type { SessionMode, StateDelta, StateMetrics } from "../types";
 
 interface MetricBarProps {
@@ -22,12 +22,15 @@ const ITEMS: Array<{
 ];
 
 export function MetricBar({ metrics, delta, mode }: MetricBarProps) {
+  const theme = useAppTheme();
+  const styles = useThemedStyles(createStyles);
+
   if (mode === "blind") {
     return (
       <View style={styles.blindBar}>
         <EyeOff size={13} color={theme.colors.gold} />
         <Text style={styles.blindText}>
-          盲测模式：已隐藏数值与对方想法
+          盲测模式：已隐藏数值与实时意图解码
         </Text>
       </View>
     );
@@ -102,70 +105,71 @@ export function MetricBar({ metrics, delta, mode }: MetricBarProps) {
   );
 }
 
-const styles = StyleSheet.create({
-  bar: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: theme.colors.bgElevated,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: theme.colors.border,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    gap: 8,
-  },
-  blindBar: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 6,
-    backgroundColor: "rgba(240, 185, 11, 0.08)",
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: theme.colors.goldBorder,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-  },
-  blindText: {
-    color: theme.colors.gold,
-    fontSize: 11,
-    fontWeight: "600",
-  },
-  cell: {
-    flex: 1,
-    gap: 4,
-  },
-  labelRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 3,
-  },
-  label: {
-    color: theme.colors.textSecondary,
-    fontSize: 10,
-    fontWeight: "500",
-  },
-  value: {
-    fontSize: 11,
-    fontWeight: "700",
-    fontVariant: ["tabular-nums"],
-  },
-  deltaPill: {
-    borderRadius: 4,
-    paddingHorizontal: 3,
-    paddingVertical: 1,
-  },
-  deltaText: {
-    fontSize: 9,
-    fontWeight: "700",
-    fontVariant: ["tabular-nums"],
-  },
-  track: {
-    height: 3,
-    borderRadius: 2,
-    backgroundColor: "#232530",
-    overflow: "hidden",
-  },
-  fill: {
-    height: 3,
-    borderRadius: 2,
-  },
-});
+const createStyles = (theme: AppTheme) =>
+  StyleSheet.create({
+    bar: {
+      flexDirection: "row",
+      alignItems: "center",
+      backgroundColor: theme.colors.bgElevated,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: theme.colors.border,
+      paddingHorizontal: 10,
+      paddingVertical: 8,
+      gap: 8,
+    },
+    blindBar: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 6,
+      backgroundColor: theme.colors.goldSurface,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: theme.colors.goldBorder,
+      paddingHorizontal: 12,
+      paddingVertical: 8,
+    },
+    blindText: {
+      color: theme.colors.gold,
+      fontSize: 11,
+      fontWeight: "600",
+    },
+    cell: {
+      flex: 1,
+      gap: 4,
+    },
+    labelRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 3,
+    },
+    label: {
+      color: theme.colors.textSecondary,
+      fontSize: 10,
+      fontWeight: "500",
+    },
+    value: {
+      fontSize: 11,
+      fontWeight: "700",
+      fontVariant: ["tabular-nums"],
+    },
+    deltaPill: {
+      borderRadius: 4,
+      paddingHorizontal: 3,
+      paddingVertical: 1,
+    },
+    deltaText: {
+      fontSize: 9,
+      fontWeight: "700",
+      fontVariant: ["tabular-nums"],
+    },
+    track: {
+      height: 3,
+      borderRadius: 2,
+      backgroundColor: theme.colors.trackBg,
+      overflow: "hidden",
+    },
+    fill: {
+      height: 3,
+      borderRadius: 2,
+    },
+  });

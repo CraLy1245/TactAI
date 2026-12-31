@@ -17,7 +17,12 @@ import {
 } from "react-native";
 import { useAppSettings } from "../context/AppSettingsContext";
 import { isGeminiConfigured } from "../engine/aiEngine";
-import { theme, useCompactLayout } from "../theme";
+import {
+  useAppTheme,
+  useCompactLayout,
+  useThemedStyles,
+  type AppTheme,
+} from "../theme";
 import { triggerHaptic } from "../utils/native";
 
 type TabBarProps = Parameters<
@@ -63,6 +68,8 @@ export function CustomTabBar({
   navigateToTab,
   insets,
 }: TabBarProps) {
+  const theme = useAppTheme();
+  const styles = useThemedStyles(createStyles);
   const { navHeight } = useCompactLayout();
   const { aiConfig, storageStats } = useAppSettings();
   const [barWidth, setBarWidth] = useState(0);
@@ -211,91 +218,92 @@ export function CustomTabBar({
   );
 }
 
-const styles = StyleSheet.create({
-  dock: {
-    backgroundColor: theme.colors.chrome,
-    borderTopWidth: 1,
-    borderTopColor: theme.colors.border,
-  },
-  row: {
-    flexDirection: "row",
-    alignItems: "center",
-    position: "relative",
-  },
-  sliderSlot: {
-    position: "absolute",
-    top: 0,
-    bottom: 0,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  topBeam: {
-    position: "absolute",
-    top: 0,
-    width: 24,
-    height: 2,
-    borderRadius: 1,
-    backgroundColor: theme.colors.primary,
-  },
-  capsule: {
-    width: "84%",
-    height: "78%",
-    borderRadius: 12,
-    backgroundColor: "rgba(255, 255, 255, 0.065)",
-    borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.06)",
-  },
-  tabBtn: {
-    flex: 1,
-    height: "100%",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 3,
-    zIndex: 1,
-  },
-  iconWrap: {
-    position: "relative",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  countBadge: {
-    position: "absolute",
-    top: -4,
-    right: -10,
-    minWidth: 15,
-    height: 14,
-    borderRadius: 7,
-    paddingHorizontal: 3,
-    backgroundColor: theme.colors.primary,
-    borderWidth: 1.5,
-    borderColor: theme.colors.chrome,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  countBadgeText: {
-    color: "#050706",
-    fontSize: 9,
-    fontWeight: "800",
-    fontVariant: ["tabular-nums"],
-  },
-  statusDot: {
-    position: "absolute",
-    top: -1,
-    right: -4,
-    width: 7,
-    height: 7,
-    borderRadius: 3.5,
-    borderWidth: 1.5,
-    borderColor: theme.colors.chrome,
-  },
-  label: {
-    fontSize: 10.5,
-    fontWeight: "600",
-  },
-  labelActive: {
-    color: theme.colors.textPrimary,
-  },
-  labelInactive: {
-    color: theme.colors.textTertiary,
-  },
-});
+const createStyles = (theme: AppTheme) =>
+  StyleSheet.create({
+    dock: {
+      backgroundColor: theme.colors.chrome,
+      borderTopWidth: 1,
+      borderTopColor: theme.colors.border,
+    },
+    row: {
+      flexDirection: "row",
+      alignItems: "center",
+      position: "relative",
+    },
+    sliderSlot: {
+      position: "absolute",
+      top: 0,
+      bottom: 0,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    topBeam: {
+      position: "absolute",
+      top: 0,
+      width: 24,
+      height: 2,
+      borderRadius: 1,
+      backgroundColor: theme.colors.primary,
+    },
+    capsule: {
+      width: "84%",
+      height: "78%",
+      borderRadius: 12,
+      backgroundColor: theme.colors.tabCapsuleBg,
+      borderWidth: 1,
+      borderColor: theme.colors.tabCapsuleBorder,
+    },
+    tabBtn: {
+      flex: 1,
+      height: "100%",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 3,
+      zIndex: 1,
+    },
+    iconWrap: {
+      position: "relative",
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    countBadge: {
+      position: "absolute",
+      top: -4,
+      right: -10,
+      minWidth: 15,
+      height: 14,
+      borderRadius: 7,
+      paddingHorizontal: 3,
+      backgroundColor: theme.colors.primary,
+      borderWidth: 1.5,
+      borderColor: theme.colors.chrome,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    countBadgeText: {
+      color: theme.isDark ? "#050706" : "#FFFFFF",
+      fontSize: 9,
+      fontWeight: "800",
+      fontVariant: ["tabular-nums"],
+    },
+    statusDot: {
+      position: "absolute",
+      top: -1,
+      right: -4,
+      width: 7,
+      height: 7,
+      borderRadius: 3.5,
+      borderWidth: 1.5,
+      borderColor: theme.colors.chrome,
+    },
+    label: {
+      fontSize: 10.5,
+      fontWeight: "600",
+    },
+    labelActive: {
+      color: theme.colors.textPrimary,
+    },
+    labelInactive: {
+      color: theme.colors.textTertiary,
+    },
+  });

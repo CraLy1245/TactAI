@@ -20,13 +20,16 @@ import { api } from "../../src/api/client";
 import { RadarChart } from "../../src/components/RadarChart";
 import { SegmentedControl } from "../../src/components/SegmentedControl";
 import { useAppSettings } from "../../src/context/AppSettingsContext";
-import { theme, useCompactLayout } from "../../src/theme";
+import { getMessageIntentDecode } from "../../src/engine/intentDecoder";
+import { useAppTheme, useCompactLayout, useThemedStyles, type AppTheme } from "../../src/theme";
 import type { ReviewMoment, SessionDetail } from "../../src/types";
 import { copyText, triggerHaptic } from "../../src/utils/native";
 
-type ReportDetailTab = "overview" | "moments";
+type ReportDetailTab = "overview" | "moments" | "timeline";
 
 export default function ReportDetailScreen() {
+  const theme = useAppTheme();
+  const styles = useThemedStyles(createStyles);
   const { sessionId } = useLocalSearchParams<{ sessionId: string }>();
   const { padX, cardPad, gap } = useCompactLayout();
   const { sellerProfile, refreshStorageStats, showToast } = useAppSettings();
@@ -116,6 +119,7 @@ export default function ReportDetailScreen() {
 
   const r = session.review;
   const momentCount = r.highlights.length + r.mistakes.length;
+  const timelineMessages = session.messages.filter((m) => m.role !== "system");
   const gradeColor =
     r.grade === "S" || r.grade === "A"
       ? theme.colors.primary
@@ -168,7 +172,7 @@ export default function ReportDetailScreen() {
         </View>
 
         <View style={styles.osBox}>
-          <Text style={styles.osLbl}>当时对方想法</Text>
+          <Text style={styles.osLbl}>当时对方意图</Text>
           <Text style={styles.osText}>{moment.innerMonologue}</Text>
         </View>
 
@@ -187,7 +191,7 @@ export default function ReportDetailScreen() {
               style={[styles.saveScriptBtn, isSaved && styles.savedBtn]}
               onPress={() => handleSaveToPlaybook(moment, key)}
             >
-              <BookmarkPlus size={13} color="#FFFFFF" />
+              <BookmarkPlus size={13} color={theme.colors.onAccent} />
               <Text style={styles.btnText}>
                 {isSaved ? "已保存到话术库" : "保存到话术库"}
               </Text>
@@ -220,7 +224,8 @@ export default function ReportDetailScreen() {
           onChange={setSubTab}
           items={[
             { id: "overview", label: "能力总览" },
-            { id: "moments", label: "逐句复盘", badge: momentCount },
+            { id: "moments", label: "重点复盘", badge: momentCount },
+            { id: "timeline", label: "全句解码", badge: timelineMessages.length },
           ]}
         />
       </View>
@@ -296,12 +301,12 @@ export default function ReportDetailScreen() {
                 disabled={restarting}
                 onPress={handleRestart}
               >
-                <RotateCcw size={14} color="#FFFFFF" />
+                <RotateCcw size={14} color={theme.colors.onAccent} />
                 <Text style={styles.btnText}>用盲测模式再战一场</Text>
               </Pressable>
             </View>
           </>
-        ) : (
+        ) : subTab === "moments" ? (
           <>
             {r.highlights.length > 0 ? (
               <>
@@ -319,9 +324,89 @@ export default function ReportDetailScreen() {
 
             {momentCount === 0 ? (
               <View style={styles.emptyMoments}>
-                <Text style={styles.muted}>本场暂无逐句分析记录</Text>
+                <Text style={styles.muted}>本场暂无重点分析记录</Text>
               </View>
             ) : null}
+          </>
+        ) : (
+          <>
+            {timelineMessages.length > 0 ? (
+              timelineMessages.map((msg) => {
+                const isUser = msg.role === "user";
+                const decode = getMessageIntentDecode(msg, session.scenario);
+                const turnLabel =
+                  msg.turnIndex === 0 ? "开场" : `第 ${msg.turnIndex} 轮`;
+                return (
+                  <View
+                    key={msg.id}
+                    style={[
+                      styles.timelineCard,
+                      { padding: cardPad },
+                      isUser ? styles.timelineCardUser : styles.timelineCardOpp,
+                    ]}
+                  >
+                    <View style={styles.timelineHead}>
+                      <Text style={styles.timelineTurn}>{turnLabel}</Text>
+                      <View
+                        style={[
+                          styles.timelineSpeakerPill,
+                          isUser
+                            ? styles.timelineSpeakerUser
+                            : styles.timelineSpeakerOpp,
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.timelineSpeakerText,
+                            {
+                              color: isUser
+                                ? theme.colors.info
+                                : theme.colors.gold,
+                            },
+                          ]}
+                        >
+                          {isUser ? "我方" : "对方"}
+                        </Text>
+                      </View>
+                      <View
+                        style={[
+                          styles.timelineTagPill,
+                          isUser
+                            ? styles.timelineTagUser
+                            : styles.timelineTagOpp,
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.timelineTagText,
+                            {
+                              color: isUser
+                                ? theme.colors.info
+                                : theme.colors.gold,
+                            },
+                          ]}
+                        >
+                          {decode.tag}
+                        </Text>
+                      </View>
+                    </View>
+                    <Text style={styles.timelineQuote}>{msg.content}</Text>
+                    <Text
+                      style={[
+                        styles.timelineIntent,
+                        { color: isUser ? theme.colors.infoText : theme.colors.goldText },
+                      ]}
+                    >
+                      {decode.intent}
+                    </Text>
+                  </View>
+                );
+              })
+            ) : (
+              <View style={styles.emptyMoments}>
+                <Text style={styles.muted}>本场暂无对话消息</Text>
+              </View>
+            )}
           </>
         )}
       </ScrollView>
@@ -329,7 +414,7 @@ export default function ReportDetailScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (theme: AppTheme) => StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: theme.colors.bg,
@@ -394,7 +479,7 @@ const styles = StyleSheet.create({
     fontWeight: "800",
   },
   summary: {
-    color: "#CFCFCF",
+    color: theme.colors.textBody,
     fontSize: 12,
     lineHeight: 18,
   },
@@ -439,7 +524,7 @@ const styles = StyleSheet.create({
   dimTrack: {
     height: 5,
     borderRadius: 3,
-    backgroundColor: "#262626",
+    backgroundColor: theme.colors.trackBg,
     overflow: "hidden",
   },
   dimFill: {
@@ -459,7 +544,7 @@ const styles = StyleSheet.create({
     gap: 9,
   },
   highlightBorder: {
-    borderColor: "rgba(7,193,96,0.35)",
+    borderColor: theme.colors.primaryBorder,
   },
   mistakeBorder: {
     borderColor: theme.colors.dangerBorder,
@@ -490,7 +575,7 @@ const styles = StyleSheet.create({
     lineHeight: 18,
   },
   quoteSub: {
-    color: "#BDBDBD",
+    color: theme.colors.textSecondary,
     fontSize: 12,
     lineHeight: 17,
   },
@@ -508,20 +593,20 @@ const styles = StyleSheet.create({
     fontWeight: "700",
   },
   osText: {
-    color: "#EFE0B1",
+    color: theme.colors.goldText,
     fontSize: 12,
     lineHeight: 17,
   },
   analysisText: {
-    color: "#D0D0D0",
+    color: theme.colors.textBody,
     fontSize: 12,
     lineHeight: 18,
   },
   rewriteBox: {
-    backgroundColor: "#16211B",
+    backgroundColor: theme.colors.rewriteBg,
     borderRadius: theme.radius.md,
     borderWidth: 1,
-    borderColor: "rgba(7,193,96,0.32)",
+    borderColor: theme.colors.primaryBorder,
     padding: 11,
     gap: 8,
   },
@@ -555,7 +640,7 @@ const styles = StyleSheet.create({
     paddingVertical: 9,
   },
   savedBtn: {
-    backgroundColor: "#1F5D38",
+    backgroundColor: theme.colors.savedBtnBg,
   },
   copyBtn: {
     flexDirection: "row",
@@ -575,7 +660,7 @@ const styles = StyleSheet.create({
     fontWeight: "600",
   },
   btnText: {
-    color: "#FFFFFF",
+    color: theme.colors.onAccent,
     fontSize: 12,
     fontWeight: "700",
   },
@@ -606,5 +691,73 @@ const styles = StyleSheet.create({
     borderRadius: theme.radius.sm,
     paddingVertical: 11,
     marginTop: 4,
+  },
+  timelineCard: {
+    borderRadius: theme.radius.md,
+    borderWidth: 1,
+    gap: 6,
+  },
+  timelineCardOpp: {
+    backgroundColor: theme.colors.goldSurface,
+    borderColor: theme.colors.goldBorder,
+  },
+  timelineCardUser: {
+    backgroundColor: theme.colors.infoSurface,
+    borderColor: theme.colors.infoBorder,
+  },
+  timelineHead: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    flexWrap: "wrap",
+  },
+  timelineTurn: {
+    color: theme.colors.textTertiary,
+    fontSize: 11,
+    fontWeight: "600",
+    fontVariant: ["tabular-nums"],
+  },
+  timelineSpeakerPill: {
+    borderRadius: theme.radius.pill,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderWidth: 1,
+  },
+  timelineSpeakerOpp: {
+    backgroundColor: theme.colors.goldMuted,
+    borderColor: theme.colors.goldBorder,
+  },
+  timelineSpeakerUser: {
+    backgroundColor: theme.colors.infoMuted,
+    borderColor: theme.colors.infoBorder,
+  },
+  timelineSpeakerText: {
+    fontSize: 10,
+    fontWeight: "800",
+  },
+  timelineTagPill: {
+    borderRadius: theme.radius.pill,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+  },
+  timelineTagOpp: {
+    backgroundColor: theme.colors.goldTagBg,
+  },
+  timelineTagUser: {
+    backgroundColor: theme.colors.infoTagBg,
+  },
+  timelineTagText: {
+    fontSize: 10,
+    fontWeight: "700",
+  },
+  timelineQuote: {
+    color: theme.colors.textPrimary,
+    fontSize: 13,
+    lineHeight: 18,
+    fontWeight: "600",
+  },
+  timelineIntent: {
+    fontSize: 12,
+    lineHeight: 17,
   },
 });

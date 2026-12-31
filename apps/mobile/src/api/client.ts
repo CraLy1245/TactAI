@@ -7,6 +7,7 @@ import {
   generateReviewReport,
 } from "../engine/aiEngine";
 import { localStore } from "../engine/localStore";
+import type { OpponentReplyBubble } from "../engine/demoEngine";
 import type {
   BuilderChatMessage,
   ChatMessage,
@@ -14,6 +15,7 @@ import type {
   DodgedQuestion,
   DraftCheckResult,
   LocalStorageCounts,
+  MessageIntentDecode,
   PlaybookItem,
   RandomScenarioResult,
   ReviewReport,
@@ -47,6 +49,7 @@ export const api = {
     hiddenTraps: string[];
     keyQuestions: string[];
     openingMessages: string[];
+    openingIntents?: MessageIntentDecode[];
     initialTrust?: number;
     initialGuard?: number;
     initialConcession?: number;
@@ -166,6 +169,8 @@ export const api = {
     opponentMessages: ChatMessage[];
     metrics: StateMetrics;
     turnResult: {
+      user_intent: MessageIntentDecode;
+      reply_bubbles: OpponentReplyBubble[];
       reply_messages: string[];
       inner_monologue: string;
       state_delta: StateDelta;
@@ -187,6 +192,8 @@ export const api = {
         content: m.content,
         turnIndex: m.turnIndex,
         innerMonologue: m.innerMonologue,
+        intentTag: m.intentTag,
+        latentIntent: m.latentIntent,
       })),
       userMessage: trimmed,
       currentMetrics: session.metrics,
@@ -196,6 +203,8 @@ export const api = {
     const saved = await localStore.appendTurn({
       sessionId,
       userContent: trimmed,
+      userIntent: turn.user_intent,
+      replyBubbles: turn.reply_bubbles,
       replyMessages: turn.reply_messages,
       innerMonologue: turn.inner_monologue,
       stateDelta: turn.state_delta,
@@ -223,6 +232,8 @@ export const api = {
         content: m.content,
         turnIndex: m.turnIndex,
         innerMonologue: m.innerMonologue,
+        intentTag: m.intentTag,
+        latentIntent: m.latentIntent,
       })),
       finalMetrics: session.metrics,
     });
@@ -250,6 +261,8 @@ export const api = {
           content: m.content,
           turnIndex: m.turnIndex,
           innerMonologue: m.innerMonologue,
+          intentTag: m.intentTag,
+          latentIntent: m.latentIntent,
         }));
         dodgedTopics = (session.lastDodgedQuestions || []).map((d) => d.topic);
       } catch {

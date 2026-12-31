@@ -111,6 +111,18 @@ export interface DodgedQuestion {
   suggestedFollowUp: string;
 }
 
+export interface MessageIntentDecode {
+  tag: string;
+  intent: string;
+}
+
+export interface ScreenshotSentenceDecode {
+  speaker: "opponent" | "user";
+  quote: string;
+  tag: string;
+  intent: string;
+}
+
 export interface Scenario {
   id: string;
   slug?: string | null;
@@ -127,6 +139,7 @@ export interface Scenario {
   hiddenTraps: string[];
   keyQuestions: string[];
   openingMessages: string[];
+  openingIntents?: MessageIntentDecode[];
   initialTrust: number;
   initialGuard: number;
   initialConcession: number;
@@ -144,6 +157,8 @@ export interface ChatMessage {
   turnIndex: number;
   bubbleIndex: number;
   innerMonologue?: string | null;
+  intentTag?: string | null;
+  latentIntent?: string | null;
   stateDelta?: StateDelta | null;
   dodgedQuestions?: DodgedQuestion[];
   stageStatus?: string | null;
@@ -264,6 +279,7 @@ export interface ScenarioDraft {
   hiddenTraps: string[];
   keyQuestions: string[];
   openingMessages: string[];
+  openingIntents?: MessageIntentDecode[];
   initialTrust: number;
   initialGuard: number;
   initialConcession: number;
@@ -275,6 +291,7 @@ export interface ScreenshotAnalysisResult {
   opponentIntent: string;
   detectedStage: string;
   riskFlags: string[];
+  sentenceDecodes: ScreenshotSentenceDecode[];
   suggestedReplies: ScreenshotSuggestion[];
   extractedScenario: ScenarioDraft;
   aiMode: "gemini" | "demo";

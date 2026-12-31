@@ -20,8 +20,8 @@ const javaPkgDir = path.join(
 const mainAppKtPath = path.join(javaPkgDir, "MainApplication.kt");
 const keystorePath = path.join(androidDir, "app", "tactai-release.jks");
 
-const version = (process.env.VERSION || "1.1.0").trim();
-const versionCodeRaw = Number(process.env.VERSION_CODE || "10100");
+const version = (process.env.VERSION || "1.1.1").trim();
+const versionCodeRaw = Number(process.env.VERSION_CODE || "10101");
 if (!Number.isInteger(versionCodeRaw) || versionCodeRaw < 1) {
   throw new Error(`Invalid VERSION_CODE: ${process.env.VERSION_CODE}`);
 }

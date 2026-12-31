@@ -10,7 +10,7 @@ import Svg, {
   Stop,
   Text as SvgText,
 } from "react-native-svg";
-import { theme } from "../theme";
+import { useAppTheme, useThemedStyles, type AppTheme } from "../theme";
 
 interface ScoreTrendChartProps {
   scores: number[];
@@ -23,6 +23,8 @@ export function ScoreTrendChart({
   startIndex = 1,
   height = 132,
 }: ScoreTrendChartProps) {
+  const theme = useAppTheme();
+  const styles = useThemedStyles(createStyles);
   const [measuredWidth, setMeasuredWidth] = useState(0);
 
   const handleLayout = (e: LayoutChangeEvent) => {
@@ -103,7 +105,7 @@ export function ScoreTrendChart({
                   y1={y}
                   x2={width - padRight}
                   y2={y}
-                  stroke="#27272E"
+                  stroke={theme.colors.chartGrid}
                   strokeDasharray="3,3"
                   strokeWidth={1}
                 />
@@ -188,19 +190,20 @@ export function ScoreTrendChart({
   );
 }
 
-const styles = StyleSheet.create({
-  wrap: {
-    width: "100%",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  empty: {
-    height: 92,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  emptyText: {
-    color: theme.colors.textTertiary,
-    fontSize: 12,
-  },
-});
+const createStyles = (theme: AppTheme) =>
+  StyleSheet.create({
+    wrap: {
+      width: "100%",
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    empty: {
+      height: 92,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    emptyText: {
+      color: theme.colors.textTertiary,
+      fontSize: 12,
+    },
+  });

@@ -1,9 +1,10 @@
 import { Link, Stack } from "expo-router";
 import React from "react";
 import { StyleSheet, Text, View } from "react-native";
-import { theme } from "../src/theme";
+import { useThemedStyles, type AppTheme } from "../src/theme";
 
 export default function NotFoundScreen() {
+  const styles = useThemedStyles(createStyles);
   return (
     <>
       <Stack.Screen options={{ title: "页面未找到" }} />
@@ -17,22 +18,23 @@ export default function NotFoundScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: theme.colors.bg,
-    gap: 12,
-  },
-  title: {
-    color: theme.colors.textPrimary,
-    fontSize: 18,
-    fontWeight: "700",
-  },
-  link: {
-    color: theme.colors.primary,
-    fontSize: 14,
-    fontWeight: "600",
-  },
-});
+const createStyles = (theme: AppTheme) =>
+  StyleSheet.create({
+    container: {
+      flex: 1,
+      alignItems: "center",
+      justifyContent: "center",
+      backgroundColor: theme.colors.bg,
+      gap: 12,
+    },
+    title: {
+      color: theme.colors.textPrimary,
+      fontSize: 18,
+      fontWeight: "700",
+    },
+    link: {
+      color: theme.colors.primary,
+      fontSize: 14,
+      fontWeight: "600",
+    },
+  });

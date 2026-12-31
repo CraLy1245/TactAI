@@ -25,7 +25,8 @@ import { DodgeAlertBanner } from "../../src/components/DodgeAlertBanner";
 import { MetricBar } from "../../src/components/MetricBar";
 import { useAppSettings } from "../../src/context/AppSettingsContext";
 import { isGeminiConfigured } from "../../src/engine/aiEngine";
-import { theme } from "../../src/theme";
+import { getMessageIntentDecode } from "../../src/engine/intentDecoder";
+import { useAppTheme, useThemedStyles, type AppTheme } from "../../src/theme";
 import type {
   ChatMessage,
   DodgedQuestion,
@@ -38,6 +39,8 @@ import type {
 import { copyText, triggerHaptic } from "../../src/utils/native";
 
 export default function ChatArenaScreen() {
+  const theme = useAppTheme();
+  const styles = useThemedStyles(createStyles);
   const { id } = useLocalSearchParams<{ id: string }>();
   const insets = useSafeAreaInsets();
   const { aiConfig, sellerProfile, refreshStorageStats, showToast } =
@@ -61,7 +64,9 @@ export default function ChatArenaScreen() {
   const [sending, setSending] = useState(false);
   const [reviewing, setReviewing] = useState(false);
   const [input, setInput] = useState("");
-  const [expandedOsIds, setExpandedOsIds] = useState<Record<string, boolean>>({});
+  const [collapsedIntentIds, setCollapsedIntentIds] = useState<
+    Record<string, boolean>
+  >({});
 
   // Coach sheet
   const [coachVisible, setCoachVisible] = useState(false);
@@ -102,13 +107,13 @@ export default function ChatArenaScreen() {
     if (!session) return;
     const next: SessionMode = mode === "training" ? "blind" : "training";
     setMode(next);
-    setExpandedOsIds({});
+    setCollapsedIntentIds({});
     try {
       await api.updateSessionMode(session.id, next);
       showToast(
         next === "training"
-          ? "已切回训练模式（可偷看内心 OS）"
-          : "已开启盲测模式（隐藏数值与内心 OS）",
+          ? "已切回训练模式（每句话自动解码潜在意图）"
+          : "已开启盲测模式（隐藏数值与实时意图解码）",
         "info"
       );
     } catch {
@@ -116,13 +121,34 @@ export default function ChatArenaScreen() {
     }
   };
 
-  const toggleInnerOs = (msg: ChatMessage) => {
-    if (mode !== "training" || !msg.innerMonologue) return;
+  const toggleMessageIntent = (msgId: string) => {
+    if (mode !== "training" || msgId.startsWith("temp-user-")) return;
     triggerHaptic("light");
-    setExpandedOsIds((prev) => ({
+    setCollapsedIntentIds((prev) => ({
       ...prev,
-      [msg.id]: !prev[msg.id],
+      [msgId]: !prev[msgId],
     }));
+  };
+
+  const decodableMessages = messages.filter(
+    (m) => m.role !== "system" && !m.id.startsWith("temp-user-")
+  );
+  const allCollapsed =
+    decodableMessages.length > 0 &&
+    decodableMessages.every((m) => Boolean(collapsedIntentIds[m.id]));
+
+  const toggleAllIntents = () => {
+    if (mode !== "training" || decodableMessages.length === 0) return;
+    triggerHaptic("light");
+    if (allCollapsed) {
+      setCollapsedIntentIds({});
+    } else {
+      const next: Record<string, boolean> = {};
+      for (const m of decodableMessages) {
+        next[m.id] = true;
+      }
+      setCollapsedIntentIds(next);
+    }
   };
 
   const handleSend = async () => {
@@ -317,10 +343,10 @@ export default function ChatArenaScreen() {
           onPress={handleEndAndReview}
         >
           {reviewing ? (
-            <ActivityIndicator size="small" color="#FFFFFF" />
+            <ActivityIndicator size="small" color={theme.colors.onAccent} />
           ) : (
             <>
-              <Flag size={11} color="#FFFFFF" />
+              <Flag size={11} color={theme.colors.onAccent} />
               <Text style={styles.reviewText}>
                 {alreadyReviewed ? "查看复盘" : "结束并复盘"}
               </Text>
@@ -357,20 +383,85 @@ export default function ChatArenaScreen() {
           ) : null}
           <Text style={styles.systemText}>
             {session.scenario.difficulty}，{session.scenario.title}
-            {mode === "training" ? "（点对方消息可看真实想法）" : ""}
+            {mode === "training"
+              ? "（每句话已自动解码潜在意图）"
+              : "（盲测模式已隐藏实时解码，复盘可查看全部）"}
           </Text>
+          {mode === "training" && decodableMessages.length > 0 ? (
+            <Pressable
+              onPress={toggleAllIntents}
+              style={styles.collapseAllBtn}
+              hitSlop={6}
+            >
+              <Text style={styles.collapseAllText}>
+                {allCollapsed ? "全部展开" : "全部收起"}
+              </Text>
+            </Pressable>
+          ) : null}
         </View>
 
         {messages.map((msg) => {
+          if (msg.role === "system") return null;
           const isUser = msg.role === "user";
-          const canPeekOs = mode === "training" && !isUser && Boolean(msg.innerMonologue);
-          const isOsOpen = Boolean(expandedOsIds[msg.id]);
+          const isTempUser = msg.id.startsWith("temp-user-");
+          const showIntent = mode === "training" && !isTempUser;
+          const isCollapsed = Boolean(collapsedIntentIds[msg.id]);
+          const decode = showIntent
+            ? getMessageIntentDecode(msg, session.scenario)
+            : null;
 
           if (isUser) {
             return (
               <View key={msg.id} style={styles.userRow}>
-                <View style={styles.userBubble}>
-                  <Text style={styles.userBubbleText}>{msg.content}</Text>
+                <View style={styles.userBubbleWrap}>
+                  <Pressable
+                    onPress={() => {
+                      if (showIntent) toggleMessageIntent(msg.id);
+                    }}
+                    style={({ pressed }) => [
+                      styles.userBubble,
+                      pressed && showIntent && { opacity: 0.88 },
+                    ]}
+                  >
+                    <Text style={styles.userBubbleText}>{msg.content}</Text>
+                  </Pressable>
+
+                  {mode === "training" && isTempUser ? (
+                    <Text style={styles.decodingHintText}>
+                      正在解码这句话的潜在意图...
+                    </Text>
+                  ) : null}
+
+                  {showIntent && decode && isCollapsed ? (
+                    <Pressable
+                      onPress={() => toggleMessageIntent(msg.id)}
+                      style={styles.userChipBtn}
+                    >
+                      <Text style={styles.userChipText}>
+                        我方信号 · {decode.tag} · 展开
+                      </Text>
+                    </Pressable>
+                  ) : null}
+
+                  {showIntent && decode && !isCollapsed ? (
+                    <View style={styles.userIntentCard}>
+                      <View style={styles.intentHeader}>
+                        <View style={styles.intentHeaderLeft}>
+                          <Text style={styles.userIntentLabel}>我方信号</Text>
+                          <View style={styles.userTagPill}>
+                            <Text style={styles.userTagText}>{decode.tag}</Text>
+                          </View>
+                        </View>
+                        <Pressable
+                          onPress={() => toggleMessageIntent(msg.id)}
+                          hitSlop={6}
+                        >
+                          <Text style={styles.osHide}>收起</Text>
+                        </Pressable>
+                      </View>
+                      <Text style={styles.userIntentText}>{decode.intent}</Text>
+                    </View>
+                  ) : null}
                 </View>
                 <View style={styles.userAvatar}>
                   <Text style={styles.userAvatarText}>我</Text>
@@ -389,39 +480,50 @@ export default function ChatArenaScreen() {
                 </View>
                 <View style={styles.oppBubbleWrap}>
                   <Pressable
-                    onPress={() => toggleInnerOs(msg)}
-                    onLongPress={() => toggleInnerOs(msg)}
+                    onPress={() => toggleMessageIntent(msg.id)}
+                    onLongPress={() => toggleMessageIntent(msg.id)}
                     style={({ pressed }) => [
                       styles.oppBubble,
-                      pressed && canPeekOs && { opacity: 0.85 },
-                      isOsOpen && styles.oppBubbleActive,
+                      pressed && showIntent && { opacity: 0.85 },
+                      showIntent && !isCollapsed && styles.oppBubbleActive,
                     ]}
                     accessibilityLabel={
-                      canPeekOs ? "点击查看对方内心想法" : undefined
+                      showIntent ? "点击展开或收起对方意图解码" : undefined
                     }
                   >
                     <Text style={styles.oppBubbleText}>{msg.content}</Text>
                   </Pressable>
 
-                  {canPeekOs && !isOsOpen ? (
+                  {showIntent && decode && isCollapsed ? (
                     <Pressable
-                      onPress={() => toggleInnerOs(msg)}
+                      onPress={() => toggleMessageIntent(msg.id)}
                       style={styles.peekHintBtn}
                     >
                       <Eye size={11} color={theme.colors.gold} />
-                      <Text style={styles.peekHintText}>看对方想法</Text>
+                      <Text style={styles.peekHintText}>
+                        对方意图 · {decode.tag} · 展开
+                      </Text>
                     </Pressable>
                   ) : null}
 
-                  {isOsOpen && msg.innerMonologue ? (
+                  {showIntent && decode && !isCollapsed ? (
                     <View style={styles.osCard}>
-                      <View style={styles.osHeader}>
-                        <Text style={styles.osLabel}>对方内心想法</Text>
-                        <Pressable onPress={() => toggleInnerOs(msg)}>
+                      <View style={styles.intentHeader}>
+                        <View style={styles.intentHeaderLeft}>
+                          <Eye size={11} color={theme.colors.gold} />
+                          <Text style={styles.osLabel}>对方意图</Text>
+                          <View style={styles.oppTagPill}>
+                            <Text style={styles.oppTagText}>{decode.tag}</Text>
+                          </View>
+                        </View>
+                        <Pressable
+                          onPress={() => toggleMessageIntent(msg.id)}
+                          hitSlop={6}
+                        >
                           <Text style={styles.osHide}>收起</Text>
                         </Pressable>
                       </View>
-                      <Text style={styles.osText}>{msg.innerMonologue}</Text>
+                      <Text style={styles.osText}>{decode.intent}</Text>
                     </View>
                   ) : null}
                 </View>
@@ -482,7 +584,7 @@ export default function ChatArenaScreen() {
           disabled={!input.trim() || sending}
           onPress={handleSend}
         >
-          <Send size={14} color="#FFFFFF" />
+          <Send size={14} color={theme.colors.onAccent} />
           <Text style={styles.sendBtnText}>发送</Text>
         </Pressable>
       </View>
@@ -508,7 +610,7 @@ export default function ChatArenaScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (theme: AppTheme) => StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: theme.colors.bg,
@@ -569,7 +671,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 5,
     borderWidth: 1,
-    borderColor: "rgba(7,193,96,0.3)",
+    borderColor: theme.colors.primaryBorder,
   },
   modeBtnBlind: {
     backgroundColor: theme.colors.goldMuted,
@@ -583,13 +685,13 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 4,
-    backgroundColor: "#C0392B",
+    backgroundColor: theme.colors.reviewBtnBg,
     borderRadius: theme.radius.pill,
     paddingHorizontal: 9,
     paddingVertical: 5,
   },
   reviewText: {
-    color: "#FFFFFF",
+    color: theme.colors.onAccent,
     fontSize: 11,
     fontWeight: "700",
   },
@@ -637,6 +739,19 @@ const styles = StyleSheet.create({
     textAlign: "center",
     flexShrink: 1,
   },
+  collapseAllBtn: {
+    backgroundColor: theme.colors.surfaceRaised,
+    borderWidth: 1,
+    borderColor: theme.colors.borderLight,
+    borderRadius: theme.radius.pill,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+  },
+  collapseAllText: {
+    color: theme.colors.textSecondary,
+    fontSize: 10,
+    fontWeight: "700",
+  },
   oppGroup: {
     alignItems: "flex-start",
   },
@@ -650,7 +765,7 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 6,
-    backgroundColor: "#2C3531",
+    backgroundColor: theme.colors.avatarOppBg,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -661,10 +776,14 @@ const styles = StyleSheet.create({
   },
   oppBubbleWrap: {
     flexShrink: 1,
+    alignItems: "flex-start",
     gap: 4,
   },
   oppBubble: {
+    alignSelf: "flex-start",
     backgroundColor: theme.colors.bubbleOpponent,
+    borderWidth: theme.isDark ? 0 : StyleSheet.hairlineWidth,
+    borderColor: theme.colors.border,
     borderRadius: 8,
     borderTopLeftRadius: 2,
     paddingHorizontal: 12,
@@ -684,38 +803,63 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 4,
     alignSelf: "flex-start",
-    paddingHorizontal: 4,
-    paddingVertical: 1,
+    backgroundColor: theme.colors.goldSurface,
+    borderWidth: 1,
+    borderColor: theme.colors.goldBorder,
+    borderRadius: theme.radius.pill,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
   },
   peekHintText: {
     color: theme.colors.gold,
     fontSize: 10,
-    fontWeight: "600",
+    fontWeight: "700",
+  },
+  intentHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+  },
+  intentHeaderLeft: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    flexShrink: 1,
+    flexWrap: "wrap",
   },
   osCard: {
-    backgroundColor: "rgba(240, 185, 11, 0.1)",
+    minWidth: 200,
+    alignSelf: "stretch",
+    backgroundColor: theme.colors.goldSurface,
     borderWidth: 1,
     borderColor: theme.colors.goldBorder,
     borderRadius: 8,
     padding: 9,
-    gap: 4,
-  },
-  osHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
+    gap: 5,
   },
   osLabel: {
     color: theme.colors.gold,
-    fontSize: 11,
+    fontSize: 10.5,
     fontWeight: "700",
+  },
+  oppTagPill: {
+    backgroundColor: theme.colors.goldTagBg,
+    borderRadius: theme.radius.pill,
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+  },
+  oppTagText: {
+    color: theme.colors.gold,
+    fontSize: 9.5,
+    fontWeight: "800",
   },
   osHide: {
     color: theme.colors.textTertiary,
     fontSize: 10,
   },
   osText: {
-    color: "#EFE0B1",
+    color: theme.colors.goldText,
     fontSize: 12,
     lineHeight: 17,
   },
@@ -725,29 +869,85 @@ const styles = StyleSheet.create({
     alignItems: "flex-start",
     gap: 8,
   },
+  userBubbleWrap: {
+    flexShrink: 1,
+    maxWidth: "82%",
+    alignItems: "flex-end",
+    gap: 4,
+  },
   userBubble: {
+    alignSelf: "flex-end",
     backgroundColor: theme.colors.bubbleUser,
     borderRadius: 8,
     borderTopRightRadius: 2,
     paddingHorizontal: 12,
     paddingVertical: 9,
-    maxWidth: "74%",
   },
   userBubbleText: {
     color: theme.colors.bubbleUserText,
     fontSize: 14,
     lineHeight: 20,
   },
+  decodingHintText: {
+    color: theme.colors.textTertiary,
+    fontSize: 10.5,
+    paddingHorizontal: 4,
+  },
+  userChipBtn: {
+    alignSelf: "flex-end",
+    backgroundColor: theme.colors.infoSurface,
+    borderWidth: 1,
+    borderColor: theme.colors.infoBorder,
+    borderRadius: theme.radius.pill,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
+  userChipText: {
+    color: theme.colors.info,
+    fontSize: 10,
+    fontWeight: "700",
+  },
+  userIntentCard: {
+    minWidth: 200,
+    alignSelf: "stretch",
+    backgroundColor: theme.colors.infoSurface,
+    borderWidth: 1,
+    borderColor: theme.colors.infoBorder,
+    borderRadius: 8,
+    padding: 9,
+    gap: 5,
+  },
+  userIntentLabel: {
+    color: theme.colors.info,
+    fontSize: 10.5,
+    fontWeight: "700",
+  },
+  userTagPill: {
+    backgroundColor: theme.colors.infoTagBg,
+    borderRadius: theme.radius.pill,
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+  },
+  userTagText: {
+    color: theme.colors.info,
+    fontSize: 9.5,
+    fontWeight: "800",
+  },
+  userIntentText: {
+    color: theme.colors.infoText,
+    fontSize: 12,
+    lineHeight: 17,
+  },
   userAvatar: {
     width: 36,
     height: 36,
     borderRadius: 6,
-    backgroundColor: "#1F5D38",
+    backgroundColor: theme.colors.avatarUserBg,
     alignItems: "center",
     justifyContent: "center",
   },
   userAvatarText: {
-    color: "#FFFFFF",
+    color: theme.colors.onAccent,
     fontSize: 13,
     fontWeight: "700",
   },
@@ -818,11 +1018,11 @@ const styles = StyleSheet.create({
     backgroundColor: theme.colors.primary,
   },
   sendBtnDisabled: {
-    backgroundColor: "#2A4737",
+    backgroundColor: theme.colors.sendDisabledBg,
     opacity: 0.6,
   },
   sendBtnText: {
-    color: "#FFFFFF",
+    color: theme.colors.onAccent,
     fontSize: 12,
     fontWeight: "700",
   },

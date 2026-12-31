@@ -21,7 +21,7 @@ import {
 import { api } from "../src/api/client";
 import { useAppSettings } from "../src/context/AppSettingsContext";
 import { isGeminiConfigured } from "../src/engine/aiEngine";
-import { theme } from "../src/theme";
+import { useAppTheme, useThemedStyles, type AppTheme } from "../src/theme";
 import type { Scenario, ScreenshotAnalysisResult } from "../src/types";
 import {
   copyText,
@@ -35,6 +35,8 @@ const SAMPLE_PNG_BASE64 =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 
 export default function ScreenshotImportScreen() {
+  const theme = useAppTheme();
+  const styles = useThemedStyles(createStyles);
   const { aiConfig, sellerProfile, refreshStorageStats, showToast } =
     useAppSettings();
   const hasApiKey = isGeminiConfigured(aiConfig);
@@ -215,7 +217,7 @@ export default function ScreenshotImportScreen() {
                     resetAnalysisState();
                   }}
                 >
-                  <Trash2 size={12} color="#FFFFFF" />
+                  <Trash2 size={12} color={theme.colors.onAccent} />
                 </Pressable>
               </View>
             ))}
@@ -241,10 +243,10 @@ export default function ScreenshotImportScreen() {
           onPress={handleAnalyze}
         >
           {analyzing ? (
-            <ActivityIndicator color="#111111" size="small" />
+            <ActivityIndicator color={theme.colors.onGold} size="small" />
           ) : (
             <>
-              <ScanLine size={16} color="#111111" />
+              <ScanLine size={16} color={theme.colors.onGold} />
               <Text style={styles.analyzeBtnText}>开始分析</Text>
             </>
           )}
@@ -268,6 +270,80 @@ export default function ScreenshotImportScreen() {
             ))}
           </View>
 
+          {analysis.sentenceDecodes.length > 0 ? (
+            <>
+              <Text style={styles.sectionTitle}>逐句意图解码</Text>
+              <View style={styles.decodeList}>
+                {analysis.sentenceDecodes.map((item, idx) => {
+                  const isUser = item.speaker === "user";
+                  return (
+                    <View
+                      key={`${item.speaker}-${idx}`}
+                      style={[
+                        styles.decodeCard,
+                        isUser ? styles.decodeCardUser : styles.decodeCardOpp,
+                      ]}
+                    >
+                      <View style={styles.decodeHead}>
+                        <View
+                          style={[
+                            styles.speakerPill,
+                            isUser
+                              ? styles.speakerPillUser
+                              : styles.speakerPillOpp,
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.speakerPillText,
+                              {
+                                color: isUser
+                                  ? theme.colors.info
+                                  : theme.colors.gold,
+                              },
+                            ]}
+                          >
+                            {isUser ? "我方" : "对方"}
+                          </Text>
+                        </View>
+                        <View
+                          style={[
+                            styles.decodeTagPill,
+                            isUser
+                              ? styles.decodeTagPillUser
+                              : styles.decodeTagPillOpp,
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.decodeTagText,
+                              {
+                                color: isUser
+                                  ? theme.colors.info
+                                  : theme.colors.gold,
+                              },
+                            ]}
+                          >
+                            {item.tag}
+                          </Text>
+                        </View>
+                      </View>
+                      <Text style={styles.decodeQuote}>{item.quote}</Text>
+                      <Text
+                        style={[
+                          styles.decodeIntent,
+                          { color: isUser ? theme.colors.infoText : theme.colors.goldText },
+                        ]}
+                      >
+                        {item.intent}
+                      </Text>
+                    </View>
+                  );
+                })}
+              </View>
+            </>
+          ) : null}
+
           <Text style={styles.sectionTitle}>推荐回复（切回微信发送）</Text>
           {analysis.suggestedReplies.map((reply, idx) => {
             const isSaved = Boolean(savedReplyIdxs[idx]);
@@ -290,7 +366,7 @@ export default function ScreenshotImportScreen() {
                       );
                     }}
                   >
-                    <Copy size={13} color="#FFFFFF" />
+                    <Copy size={13} color={theme.colors.onAccent} />
                     <Text style={styles.copyText}>一键复制</Text>
                   </Pressable>
                   <Pressable
@@ -326,10 +402,10 @@ export default function ScreenshotImportScreen() {
               onPress={handleStartClonedDrill}
             >
               {startingDrill ? (
-                <ActivityIndicator color="#FFFFFF" size="small" />
+                <ActivityIndicator color={theme.colors.onAccent} size="small" />
               ) : (
                 <>
-                  <Play size={14} color="#FFFFFF" fill="#FFFFFF" />
+                  <Play size={14} color={theme.colors.onAccent} fill={theme.colors.onAccent} />
                   <Text style={styles.copyText}>一键克隆对手并开练</Text>
                 </>
               )}
@@ -341,7 +417,7 @@ export default function ScreenshotImportScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (theme: AppTheme) => StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: theme.colors.bg,
@@ -355,7 +431,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
-    backgroundColor: "rgba(240, 185, 11, 0.1)",
+    backgroundColor: theme.colors.goldSurface,
     borderWidth: 1,
     borderColor: theme.colors.goldBorder,
     borderRadius: theme.radius.md,
@@ -375,7 +451,7 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
   },
   demoWarnBtnText: {
-    color: "#09090B",
+    color: theme.colors.onGold,
     fontSize: 11.5,
     fontWeight: "700",
   },
@@ -441,7 +517,7 @@ const styles = StyleSheet.create({
     height: 64,
     borderRadius: 8,
     overflow: "hidden",
-    backgroundColor: "#2B2B2B",
+    backgroundColor: theme.colors.surfaceRaised,
     position: "relative",
   },
   thumb: {
@@ -455,7 +531,7 @@ const styles = StyleSheet.create({
     width: 20,
     height: 20,
     borderRadius: 10,
-    backgroundColor: "rgba(0,0,0,0.72)",
+    backgroundColor: theme.colors.scrim,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -487,7 +563,7 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   analyzeBtnText: {
-    color: "#111111",
+    color: theme.colors.onGold,
     fontSize: 14,
     fontWeight: "800",
   },
@@ -505,7 +581,7 @@ const styles = StyleSheet.create({
     fontWeight: "800",
   },
   bodyText: {
-    color: "#D8D8D8",
+    color: theme.colors.textBody,
     fontSize: 13,
     lineHeight: 19,
   },
@@ -539,7 +615,7 @@ const styles = StyleSheet.create({
   },
   riskLine: {
     flex: 1,
-    color: "#FFB3B3",
+    color: theme.colors.dangerText,
     fontSize: 12,
     lineHeight: 17,
   },
@@ -548,6 +624,72 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: "800",
     marginTop: 4,
+  },
+  decodeList: {
+    gap: 8,
+  },
+  decodeCard: {
+    borderRadius: theme.radius.md,
+    borderWidth: 1,
+    padding: 12,
+    gap: 6,
+  },
+  decodeCardOpp: {
+    backgroundColor: theme.colors.goldSurface,
+    borderColor: theme.colors.goldBorder,
+  },
+  decodeCardUser: {
+    backgroundColor: theme.colors.infoSurface,
+    borderColor: theme.colors.infoBorder,
+  },
+  decodeHead: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    flexWrap: "wrap",
+  },
+  speakerPill: {
+    borderRadius: theme.radius.pill,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderWidth: 1,
+  },
+  speakerPillOpp: {
+    backgroundColor: theme.colors.goldMuted,
+    borderColor: theme.colors.goldBorder,
+  },
+  speakerPillUser: {
+    backgroundColor: theme.colors.infoMuted,
+    borderColor: theme.colors.infoBorder,
+  },
+  speakerPillText: {
+    fontSize: 10,
+    fontWeight: "800",
+  },
+  decodeTagPill: {
+    borderRadius: theme.radius.pill,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+  },
+  decodeTagPillOpp: {
+    backgroundColor: theme.colors.goldTagBg,
+  },
+  decodeTagPillUser: {
+    backgroundColor: theme.colors.infoTagBg,
+  },
+  decodeTagText: {
+    fontSize: 10,
+    fontWeight: "700",
+  },
+  decodeQuote: {
+    color: theme.colors.textPrimary,
+    fontSize: 13,
+    lineHeight: 18,
+    fontWeight: "600",
+  },
+  decodeIntent: {
+    fontSize: 12,
+    lineHeight: 17,
   },
   replyCard: {
     backgroundColor: theme.colors.surface,
@@ -597,7 +739,7 @@ const styles = StyleSheet.create({
     paddingVertical: 9,
   },
   copyText: {
-    color: "#FFFFFF",
+    color: theme.colors.onAccent,
     fontSize: 13,
     fontWeight: "700",
   },
@@ -619,10 +761,10 @@ const styles = StyleSheet.create({
     fontWeight: "700",
   },
   cloneCard: {
-    backgroundColor: "#16211B",
+    backgroundColor: theme.colors.rewriteBg,
     borderRadius: theme.radius.lg,
     borderWidth: 1,
-    borderColor: "rgba(7,193,96,0.38)",
+    borderColor: theme.colors.primaryBorder,
     padding: 14,
     gap: 8,
   },

@@ -12,6 +12,7 @@ import {
   Plus,
   RotateCcw,
   ShieldAlert,
+  SunMoon,
   Trash2,
   UserCheck,
   Wifi,
@@ -44,7 +45,7 @@ import {
   diagnoseGeminiNetwork,
   isNativeProxyAvailable,
 } from "../../src/engine/nativeHttp";
-import { PLAYBOOK_TAGS, theme, useCompactLayout } from "../../src/theme";
+import { PLAYBOOK_TAGS, useAppTheme, useCompactLayout, useThemedStyles, type AppTheme, type ThemeModePreference } from "../../src/theme";
 import {
   DEFAULT_AI_CONFIG,
   PROXY_PRESET_OPTIONS,
@@ -74,6 +75,8 @@ function resolveTabParam(raw?: string | string[]): SettingsTab | null {
 }
 
 export default function PlaybookAndSettingsScreen() {
+  const theme = useAppTheme();
+  const styles = useThemedStyles(createStyles);
   const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{ tab?: string }>();
   const { padX, cardPad, gap, btnHeight, isShort } = useCompactLayout();
@@ -81,10 +84,13 @@ export default function PlaybookAndSettingsScreen() {
     aiConfig,
     networkProxy,
     sellerProfile,
+    themePreference,
+    resolvedThemeMode,
     storageStats,
     setAIConfig,
     setNetworkProxy,
     setSellerProfile,
+    setThemePreference,
     refreshStorageStats,
     showToast,
   } = useAppSettings();
@@ -465,7 +471,7 @@ export default function PlaybookAndSettingsScreen() {
                   style={styles.copyFullBtn}
                   onPress={() => handleCopyScript(item.content)}
                 >
-                  <Copy size={13} color="#FFFFFF" />
+                  <Copy size={13} color={theme.colors.onAccent} />
                   <Text style={styles.copyFullText}>一键复制去微信发送</Text>
                 </Pressable>
               </View>
@@ -668,10 +674,10 @@ export default function PlaybookAndSettingsScreen() {
                         });
                       }}
                       trackColor={{
-                        false: "#2E303A",
+                        false: theme.colors.trackBg,
                         true: theme.colors.primary,
                       }}
-                      thumbColor="#FFFFFF"
+                      thumbColor={theme.colors.onAccent}
                     />
                   </View>
                 </View>
@@ -899,10 +905,10 @@ export default function PlaybookAndSettingsScreen() {
               onPress={handleRunDiagnostics}
             >
               {diagnosing ? (
-                <ActivityIndicator size="small" color="#FFFFFF" />
+                <ActivityIndicator size="small" color={theme.colors.onAccent} />
               ) : (
                 <>
-                  <Activity size={15} color="#FFFFFF" />
+                  <Activity size={15} color={theme.colors.onAccent} />
                   <Text style={styles.saveBtnText}>一键网络诊断</Text>
                 </>
               )}
@@ -1062,13 +1068,51 @@ export default function PlaybookAndSettingsScreen() {
             </Pressable>
           </View>
 
+          {/* Theme Appearance Card */}
+          <View style={[styles.card, { padding: cardPad, gap: 10 }]}>
+            <View style={styles.cardHead}>
+              <SunMoon size={16} color={theme.colors.gold} />
+              <Text style={styles.cardTitle}>外观主题</Text>
+              <View style={styles.versionPill}>
+                <Text style={styles.versionText}>
+                  {resolvedThemeMode === "dark" ? "当前深色" : "当前浅色"}
+                </Text>
+              </View>
+            </View>
+            <Text style={styles.cardSub}>
+              {themePreference === "system"
+                ? `当前跟随系统：${resolvedThemeMode === "dark" ? "深色模式" : "浅色模式"}`
+                : `已手动锁定为${themePreference === "dark" ? "深色模式" : "浅色模式"}`}
+            </Text>
+            <SegmentedControl<ThemeModePreference>
+              size="sm"
+              value={themePreference}
+              onChange={(mode) => {
+                setThemePreference(mode);
+                showToast(
+                  mode === "system"
+                    ? "已设为跟随系统外观"
+                    : mode === "light"
+                      ? "已切换为浅色模式"
+                      : "已切换为深色模式",
+                  "info"
+                );
+              }}
+              items={[
+                { id: "system", label: "跟随系统" },
+                { id: "light", label: "浅色" },
+                { id: "dark", label: "深色" },
+              ]}
+            />
+          </View>
+
           {/* Local Data Storage Card */}
           <View style={[styles.card, { padding: cardPad, gap: 10 }]}>
             <View style={styles.cardHead}>
               <Database size={16} color={theme.colors.textSecondary} />
               <Text style={styles.cardTitle}>本机数据管理</Text>
               <View style={styles.versionPill}>
-                <Text style={styles.versionText}>TactAI v1.1.0</Text>
+                <Text style={styles.versionText}>TactAI v1.1.1</Text>
               </View>
             </View>
             <Text style={styles.cardSub}>
@@ -1239,7 +1283,7 @@ export default function PlaybookAndSettingsScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (theme: AppTheme) => StyleSheet.create({
   screen: {
     flex: 1,
     backgroundColor: theme.colors.bg,
@@ -1352,7 +1396,7 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   scriptBody: {
-    color: "#E4E4E7",
+    color: theme.colors.textBody,
     fontSize: 13,
     lineHeight: 20,
   },
@@ -1372,7 +1416,7 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   copyFullText: {
-    color: "#FFFFFF",
+    color: theme.colors.onAccent,
     fontSize: 12.5,
     fontWeight: "700",
   },
@@ -1383,15 +1427,15 @@ const styles = StyleSheet.create({
     gap: 5,
   },
   statusCardOnline: {
-    backgroundColor: "rgba(7, 193, 96, 0.08)",
+    backgroundColor: theme.colors.primaryMuted,
     borderColor: theme.colors.primaryBorder,
   },
   statusCardDemo: {
-    backgroundColor: "rgba(240, 185, 11, 0.08)",
+    backgroundColor: theme.colors.goldSurface,
     borderColor: theme.colors.goldBorder,
   },
   statusCardOff: {
-    backgroundColor: "rgba(250, 81, 81, 0.08)",
+    backgroundColor: theme.colors.dangerMuted,
     borderColor: theme.colors.dangerBorder,
   },
   statusHead: {
@@ -1547,7 +1591,7 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   testResultOk: {
-    backgroundColor: "rgba(7, 193, 96, 0.08)",
+    backgroundColor: theme.colors.primaryMuted,
     borderColor: theme.colors.primaryBorder,
   },
   testResultErr: {
@@ -1647,12 +1691,12 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     gap: 6,
-    backgroundColor: "#2563EB",
+    backgroundColor: theme.colors.info,
     borderRadius: theme.radius.md,
     marginTop: 2,
   },
   saveBtnText: {
-    color: "#FFFFFF",
+    color: theme.colors.onAccent,
     fontSize: 13.5,
     fontWeight: "700",
   },
@@ -1789,13 +1833,13 @@ const styles = StyleSheet.create({
     fontVariant: ["tabular-nums"],
   },
   applyRecBtn: {
-    backgroundColor: "#2563EB",
+    backgroundColor: theme.colors.info,
     borderRadius: theme.radius.md,
     paddingVertical: 9,
     alignItems: "center",
   },
   applyRecText: {
-    color: "#FFFFFF",
+    color: theme.colors.onAccent,
     fontSize: 12,
     fontWeight: "700",
   },
@@ -1855,7 +1899,7 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
     left: 0,
-    backgroundColor: "rgba(0,0,0,0.7)",
+    backgroundColor: theme.colors.scrim,
   },
   modalCard: {
     backgroundColor: theme.colors.surfaceHero,

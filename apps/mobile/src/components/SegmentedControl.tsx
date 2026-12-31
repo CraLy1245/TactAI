@@ -10,7 +10,7 @@ import {
   type StyleProp,
   type ViewStyle,
 } from "react-native";
-import { theme } from "../theme";
+import { useAppTheme, useThemedStyles, type AppTheme } from "../theme";
 import { triggerHaptic } from "../utils/native";
 
 export interface SegmentedItem<T extends string> {
@@ -35,6 +35,8 @@ export function SegmentedControl<T extends string>({
   size = "md",
   style,
 }: SegmentedControlProps<T>) {
+  const theme = useAppTheme();
+  const styles = useThemedStyles(createStyles);
   const [trackWidth, setTrackWidth] = useState(0);
   const translateX = useRef(new Animated.Value(0)).current;
   const activeIndex = Math.max(
@@ -156,69 +158,70 @@ export function SegmentedControl<T extends string>({
   );
 }
 
-const styles = StyleSheet.create({
-  track: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: "#111218",
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    position: "relative",
-    overflow: "hidden",
-  },
-  activePill: {
-    position: "absolute",
-    backgroundColor: "#232530",
-    borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.1)",
-  },
-  btn: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 4,
-    paddingHorizontal: 4,
-    zIndex: 1,
-  },
-  label: {
-    fontWeight: "600",
-  },
-  labelSm: {
-    fontSize: 12,
-  },
-  labelMd: {
-    fontSize: 13,
-  },
-  labelActive: {
-    color: theme.colors.textPrimary,
-    fontWeight: "700",
-  },
-  labelInactive: {
-    color: theme.colors.textSecondary,
-  },
-  badge: {
-    minWidth: 16,
-    height: 15,
-    borderRadius: 8,
-    paddingHorizontal: 4,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  badgeActive: {
-    backgroundColor: theme.colors.primaryMuted,
-  },
-  badgeInactive: {
-    backgroundColor: "rgba(255,255,255,0.08)",
-  },
-  badgeText: {
-    fontSize: 9,
-    fontWeight: "700",
-    fontVariant: ["tabular-nums"],
-  },
-  dot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-  },
-});
+const createStyles = (theme: AppTheme) =>
+  StyleSheet.create({
+    track: {
+      flexDirection: "row",
+      alignItems: "center",
+      backgroundColor: theme.colors.segmentTrackBg,
+      borderWidth: 1,
+      borderColor: theme.colors.border,
+      position: "relative",
+      overflow: "hidden",
+    },
+    activePill: {
+      position: "absolute",
+      backgroundColor: theme.colors.segmentPillBg,
+      borderWidth: 1,
+      borderColor: theme.colors.segmentPillBorder,
+    },
+    btn: {
+      flex: 1,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 4,
+      paddingHorizontal: 4,
+      zIndex: 1,
+    },
+    label: {
+      fontWeight: "600",
+    },
+    labelSm: {
+      fontSize: 12,
+    },
+    labelMd: {
+      fontSize: 13,
+    },
+    labelActive: {
+      color: theme.colors.textPrimary,
+      fontWeight: "700",
+    },
+    labelInactive: {
+      color: theme.colors.textSecondary,
+    },
+    badge: {
+      minWidth: 16,
+      height: 15,
+      borderRadius: 8,
+      paddingHorizontal: 4,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    badgeActive: {
+      backgroundColor: theme.colors.primaryMuted,
+    },
+    badgeInactive: {
+      backgroundColor: theme.colors.badgeInactiveBg,
+    },
+    badgeText: {
+      fontSize: 9,
+      fontWeight: "700",
+      fontVariant: ["tabular-nums"],
+    },
+    dot: {
+      width: 6,
+      height: 6,
+      borderRadius: 3,
+    },
+  });

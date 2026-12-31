@@ -17,7 +17,7 @@ import {
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { theme } from "../theme";
+import { useAppTheme, useThemedStyles, type AppTheme } from "../theme";
 import type { DraftCheckResult } from "../types";
 
 interface CoachSheetProps {
@@ -41,6 +41,8 @@ export function CoachSheet({
   onApplyText,
   onCopyText,
 }: CoachSheetProps) {
+  const theme = useAppTheme();
+  const styles = useThemedStyles(createStyles);
   const insets = useSafeAreaInsets();
   const riskMeta =
     result?.riskLevel === "high"
@@ -146,7 +148,7 @@ export function CoachSheet({
                         style={styles.applyBtn}
                         onPress={() => onApplyText(rw.text)}
                       >
-                        <CornerDownLeft size={13} color="#FFFFFF" />
+                        <CornerDownLeft size={13} color={theme.colors.onAccent} />
                         <Text style={styles.applyBtnText}>填入输入框</Text>
                       </Pressable>
                       <Pressable
@@ -174,229 +176,230 @@ export function CoachSheet({
   );
 }
 
-const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    backgroundColor: "rgba(0,0,0,0.62)",
-    justifyContent: "flex-end",
-  },
-  sheet: {
-    backgroundColor: theme.colors.bgElevated,
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
-    borderTopWidth: 1,
-    borderColor: theme.colors.borderLight,
-    maxHeight: "82%",
-    paddingBottom: 20,
-  },
-  handle: {
-    width: 36,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: "#444444",
-    alignSelf: "center",
-    marginTop: 8,
-    marginBottom: 4,
-  },
-  header: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: theme.colors.border,
-  },
-  titleRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-  },
-  title: {
-    color: theme.colors.textPrimary,
-    fontSize: 16,
-    fontWeight: "700",
-  },
-  riskBadge: {
-    borderRadius: theme.radius.pill,
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-  },
-  riskText: {
-    fontSize: 11,
-    fontWeight: "700",
-  },
-  body: {
-    maxHeight: 520,
-  },
-  bodyContent: {
-    padding: 16,
-    gap: 12,
-  },
-  draftPreview: {
-    backgroundColor: theme.colors.surface,
-    borderRadius: theme.radius.md,
-    padding: 10,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    gap: 4,
-  },
-  draftLabel: {
-    color: theme.colors.textTertiary,
-    fontSize: 11,
-    fontWeight: "600",
-  },
-  draftContent: {
-    color: theme.colors.textSecondary,
-    fontSize: 13,
-    lineHeight: 18,
-  },
-  loadingWrap: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    paddingVertical: 24,
-    justifyContent: "center",
-  },
-  loadingText: {
-    color: theme.colors.textSecondary,
-    fontSize: 13,
-  },
-  errorBox: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    backgroundColor: theme.colors.dangerMuted,
-    padding: 12,
-    borderRadius: theme.radius.md,
-  },
-  errorText: {
-    color: theme.colors.danger,
-    fontSize: 13,
-    flex: 1,
-  },
-  verdict: {
-    color: theme.colors.gold,
-    fontSize: 13,
-    fontWeight: "700",
-  },
-  checksCard: {
-    backgroundColor: theme.colors.surface,
-    borderRadius: theme.radius.md,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    overflow: "hidden",
-  },
-  checkRow: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    gap: 8,
-    padding: 11,
-  },
-  checkBorder: {
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: theme.colors.border,
-  },
-  checkTextWrap: {
-    flex: 1,
-    gap: 2,
-  },
-  checkLabel: {
-    color: theme.colors.textPrimary,
-    fontSize: 13,
-    fontWeight: "600",
-  },
-  checkNote: {
-    color: theme.colors.textSecondary,
-    fontSize: 12,
-    lineHeight: 17,
-  },
-  sectionTitle: {
-    color: theme.colors.textPrimary,
-    fontSize: 14,
-    fontWeight: "700",
-    marginTop: 4,
-  },
-  rewriteCard: {
-    backgroundColor: theme.colors.surface,
-    borderRadius: theme.radius.md,
-    borderWidth: 1,
-    borderColor: theme.colors.borderLight,
-    padding: 12,
-    gap: 8,
-  },
-  rewriteHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-  },
-  rewriteStyle: {
-    color: theme.colors.gold,
-    fontSize: 13,
-    fontWeight: "700",
-  },
-  tagPill: {
-    backgroundColor: theme.colors.goldMuted,
-    borderRadius: theme.radius.pill,
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-  },
-  tagText: {
-    color: theme.colors.gold,
-    fontSize: 10,
-    fontWeight: "600",
-  },
-  rewriteText: {
-    color: theme.colors.textPrimary,
-    fontSize: 14,
-    lineHeight: 20,
-  },
-  rewriteRationale: {
-    color: theme.colors.textSecondary,
-    fontSize: 11,
-    lineHeight: 16,
-  },
-  actionRow: {
-    flexDirection: "row",
-    gap: 8,
-    marginTop: 2,
-  },
-  applyBtn: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 6,
-    backgroundColor: theme.colors.primary,
-    borderRadius: theme.radius.sm,
-    paddingVertical: 9,
-  },
-  applyBtnText: {
-    color: "#FFFFFF",
-    fontSize: 13,
-    fontWeight: "700",
-  },
-  copyBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 5,
-    backgroundColor: theme.colors.surfaceRaised,
-    borderWidth: 1,
-    borderColor: theme.colors.borderLight,
-    borderRadius: theme.radius.sm,
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-  },
-  copyBtnText: {
-    color: theme.colors.textPrimary,
-    fontSize: 13,
-    fontWeight: "600",
-  },
-  engineHint: {
-    color: theme.colors.textTertiary,
-    fontSize: 10,
-    textAlign: "center",
-    marginTop: 4,
-  },
-});
+const createStyles = (theme: AppTheme) =>
+  StyleSheet.create({
+    backdrop: {
+      flex: 1,
+      backgroundColor: theme.colors.scrim,
+      justifyContent: "flex-end",
+    },
+    sheet: {
+      backgroundColor: theme.colors.bgElevated,
+      borderTopLeftRadius: 20,
+      borderTopRightRadius: 20,
+      borderTopWidth: 1,
+      borderColor: theme.colors.borderLight,
+      maxHeight: "82%",
+      paddingBottom: 20,
+    },
+    handle: {
+      width: 36,
+      height: 4,
+      borderRadius: 2,
+      backgroundColor: theme.colors.handle,
+      alignSelf: "center",
+      marginTop: 8,
+      marginBottom: 4,
+    },
+    header: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      paddingHorizontal: 16,
+      paddingVertical: 12,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: theme.colors.border,
+    },
+    titleRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 8,
+    },
+    title: {
+      color: theme.colors.textPrimary,
+      fontSize: 16,
+      fontWeight: "700",
+    },
+    riskBadge: {
+      borderRadius: theme.radius.pill,
+      paddingHorizontal: 8,
+      paddingVertical: 2,
+    },
+    riskText: {
+      fontSize: 11,
+      fontWeight: "700",
+    },
+    body: {
+      maxHeight: 520,
+    },
+    bodyContent: {
+      padding: 16,
+      gap: 12,
+    },
+    draftPreview: {
+      backgroundColor: theme.colors.surface,
+      borderRadius: theme.radius.md,
+      padding: 10,
+      borderWidth: 1,
+      borderColor: theme.colors.border,
+      gap: 4,
+    },
+    draftLabel: {
+      color: theme.colors.textTertiary,
+      fontSize: 11,
+      fontWeight: "600",
+    },
+    draftContent: {
+      color: theme.colors.textSecondary,
+      fontSize: 13,
+      lineHeight: 18,
+    },
+    loadingWrap: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 10,
+      paddingVertical: 24,
+      justifyContent: "center",
+    },
+    loadingText: {
+      color: theme.colors.textSecondary,
+      fontSize: 13,
+    },
+    errorBox: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 8,
+      backgroundColor: theme.colors.dangerMuted,
+      padding: 12,
+      borderRadius: theme.radius.md,
+    },
+    errorText: {
+      color: theme.colors.danger,
+      fontSize: 13,
+      flex: 1,
+    },
+    verdict: {
+      color: theme.colors.gold,
+      fontSize: 13,
+      fontWeight: "700",
+    },
+    checksCard: {
+      backgroundColor: theme.colors.surface,
+      borderRadius: theme.radius.md,
+      borderWidth: 1,
+      borderColor: theme.colors.border,
+      overflow: "hidden",
+    },
+    checkRow: {
+      flexDirection: "row",
+      alignItems: "flex-start",
+      gap: 8,
+      padding: 11,
+    },
+    checkBorder: {
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: theme.colors.border,
+    },
+    checkTextWrap: {
+      flex: 1,
+      gap: 2,
+    },
+    checkLabel: {
+      color: theme.colors.textPrimary,
+      fontSize: 13,
+      fontWeight: "600",
+    },
+    checkNote: {
+      color: theme.colors.textSecondary,
+      fontSize: 12,
+      lineHeight: 17,
+    },
+    sectionTitle: {
+      color: theme.colors.textPrimary,
+      fontSize: 14,
+      fontWeight: "700",
+      marginTop: 4,
+    },
+    rewriteCard: {
+      backgroundColor: theme.colors.surface,
+      borderRadius: theme.radius.md,
+      borderWidth: 1,
+      borderColor: theme.colors.borderLight,
+      padding: 12,
+      gap: 8,
+    },
+    rewriteHeader: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+    },
+    rewriteStyle: {
+      color: theme.colors.gold,
+      fontSize: 13,
+      fontWeight: "700",
+    },
+    tagPill: {
+      backgroundColor: theme.colors.goldMuted,
+      borderRadius: theme.radius.pill,
+      paddingHorizontal: 8,
+      paddingVertical: 2,
+    },
+    tagText: {
+      color: theme.colors.gold,
+      fontSize: 10,
+      fontWeight: "600",
+    },
+    rewriteText: {
+      color: theme.colors.textPrimary,
+      fontSize: 14,
+      lineHeight: 20,
+    },
+    rewriteRationale: {
+      color: theme.colors.textSecondary,
+      fontSize: 11,
+      lineHeight: 16,
+    },
+    actionRow: {
+      flexDirection: "row",
+      gap: 8,
+      marginTop: 2,
+    },
+    applyBtn: {
+      flex: 1,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 6,
+      backgroundColor: theme.colors.primary,
+      borderRadius: theme.radius.sm,
+      paddingVertical: 9,
+    },
+    applyBtnText: {
+      color: theme.colors.onAccent,
+      fontSize: 13,
+      fontWeight: "700",
+    },
+    copyBtn: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 5,
+      backgroundColor: theme.colors.surfaceRaised,
+      borderWidth: 1,
+      borderColor: theme.colors.borderLight,
+      borderRadius: theme.radius.sm,
+      paddingHorizontal: 14,
+      paddingVertical: 9,
+    },
+    copyBtnText: {
+      color: theme.colors.textPrimary,
+      fontSize: 13,
+      fontWeight: "600",
+    },
+    engineHint: {
+      color: theme.colors.textTertiary,
+      fontSize: 10,
+      textAlign: "center",
+      marginTop: 4,
+    },
+  });

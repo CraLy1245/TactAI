@@ -4,6 +4,7 @@ import {
   type ChatMessage,
   type DodgedQuestion,
   type LocalStorageCounts,
+  type MessageIntentDecode,
   type PlaybookItem,
   type ReviewReport,
   type Scenario,
@@ -15,6 +16,12 @@ import {
   type StateDelta,
   type StateMetrics,
 } from "../types";
+import type { OpponentReplyBubble } from "./demoEngine";
+import {
+  alignOpeningIntents,
+  getMessageIntentDecode,
+  inferOpponentSentenceIntent,
+} from "./intentDecoder";
 
 const KEYS = {
   scenarios: "@tactai/db/scenarios",
@@ -206,6 +213,7 @@ export const localStore = {
     hiddenTraps: string[];
     keyQuestions: string[];
     openingMessages: string[];
+    openingIntents?: MessageIntentDecode[];
     initialTrust?: number;
     initialGuard?: number;
     initialConcession?: number;
@@ -217,10 +225,22 @@ export const localStore = {
       const list = await readList<Scenario>(KEYS.scenarios);
       const now = new Date().toISOString();
       const oppName = input.opponentName.trim() || "供应商销售";
+      const title = input.title.trim();
+      const hiddenTraps = input.hiddenTraps.filter(Boolean);
+      const keyQuestions = input.keyQuestions.filter(Boolean);
+      const openingMessages =
+        input.openingMessages.length > 0
+          ? input.openingMessages.filter(Boolean).slice(0, 2)
+          : ["你好，这款常规起订量不低，你先说下需求量吧"];
+      const openingIntents = alignOpeningIntents(
+        openingMessages,
+        input.openingIntents,
+        { title, hiddenTraps, keyQuestions }
+      );
       const scenario: Scenario = {
         id: makeId("sc"),
         slug: null,
-        title: input.title.trim(),
+        title,
         difficulty: input.difficulty.trim() || "进阶",
         category: input.category.trim() || "供应链谈判",
         description: input.description.trim(),
@@ -233,12 +253,10 @@ export const localStore = {
         ),
         persona: input.persona.trim(),
         dealContext: input.dealContext.trim(),
-        hiddenTraps: input.hiddenTraps.filter(Boolean),
-        keyQuestions: input.keyQuestions.filter(Boolean),
-        openingMessages:
-          input.openingMessages.length > 0
-            ? input.openingMessages.filter(Boolean).slice(0, 2)
-            : ["你好，这款常规起订量不低，你先说下需求量吧"],
+        hiddenTraps,
+        keyQuestions,
+        openingMessages,
+        openingIntents,
         initialTrust: clamp(input.initialTrust ?? 35, 10, 90),
         initialGuard: clamp(input.initialGuard ?? 65, 10, 95),
         initialConcession: clamp(input.initialConcession ?? 20, 5, 80),
@@ -320,27 +338,36 @@ export const localStore = {
         updatedAt: now,
       };
 
-      const openings: ChatMessage[] = (
+      const openingList =
         scenario.openingMessages.length > 0
           ? scenario.openingMessages
-          : ["你好，这款常规起订量不低，你先说下需求量吧"]
-      ).map((content, idx) => ({
-        id: makeId("msg"),
-        sessionId,
-        role: "opponent",
-        content,
-        turnIndex: 0,
-        bubbleIndex: idx,
-        innerMonologue:
-          idx === 0
-            ? "先报标准条件试探一下对方反应，看是不是正经采购。"
-            : null,
-        stateDelta: null,
-        dodgedQuestions: [],
-        stageStatus: "opening",
-        aiMode: "seed",
-        createdAt: new Date(Date.now() + idx).toISOString(),
-      }));
+          : ["你好，这款常规起订量不低，你先说下需求量吧"];
+      const openingIntents = alignOpeningIntents(
+        openingList,
+        scenario.openingIntents,
+        scenario
+      );
+      const openings: ChatMessage[] = openingList.map((content, idx) => {
+        const decode =
+          openingIntents[idx] ||
+          inferOpponentSentenceIntent(content, scenario, scenario.hiddenTraps[idx]);
+        return {
+          id: makeId("msg"),
+          sessionId,
+          role: "opponent",
+          content,
+          turnIndex: 0,
+          bubbleIndex: idx,
+          innerMonologue: decode.intent,
+          intentTag: decode.tag,
+          latentIntent: decode.intent,
+          stateDelta: null,
+          dodgedQuestions: [],
+          stageStatus: "opening",
+          aiMode: "seed",
+          createdAt: new Date(Date.now() + idx).toISOString(),
+        };
+      });
 
       const sessions = await readList<StoredSession>(KEYS.sessions);
       const messages = await readList<ChatMessage>(KEYS.messages);
@@ -445,7 +472,21 @@ export const localStore = {
           roleRank(a.role) - roleRank(b.role) ||
           a.bubbleIndex - b.bubbleIndex ||
           a.createdAt.localeCompare(b.createdAt)
-      );
+      )
+      .map((m) => {
+        if (m.role === "system") return m;
+        if (m.intentTag?.trim() && m.latentIntent?.trim()) return m;
+        const decoded = getMessageIntentDecode(m, scenario);
+        return {
+          ...m,
+          intentTag: m.intentTag?.trim() || decoded.tag,
+          latentIntent: m.latentIntent?.trim() || decoded.intent,
+          innerMonologue:
+            m.role === "opponent"
+              ? m.innerMonologue?.trim() || decoded.intent
+              : m.innerMonologue,
+        };
+      });
     const review = reviews.find((r) => r.sessionId === id) || null;
 
     return {
@@ -474,6 +515,8 @@ export const localStore = {
   appendTurn(input: {
     sessionId: string;
     userContent: string;
+    userIntent: MessageIntentDecode;
+    replyBubbles: OpponentReplyBubble[];
     replyMessages: string[];
     innerMonologue: string;
     stateDelta: StateDelta;
@@ -503,29 +546,43 @@ export const localStore = {
         turnIndex: nextTurn,
         bubbleIndex: 0,
         innerMonologue: null,
+        intentTag: input.userIntent.tag,
+        latentIntent: input.userIntent.intent,
         stateDelta: null,
         dodgedQuestions: [],
         stageStatus: null,
-        aiMode: null,
+        aiMode: input.aiMode,
         createdAt: new Date(nowMs).toISOString(),
       };
 
-      const opponentMessages: ChatMessage[] = input.replyMessages.map(
-        (text, idx) => ({
-          id: makeId("msg"),
-          sessionId: session.id,
-          role: "opponent",
-          content: text,
-          turnIndex: nextTurn,
-          bubbleIndex: idx,
-          innerMonologue: idx === 0 ? input.innerMonologue : null,
-          stateDelta: idx === 0 ? input.stateDelta : null,
-          dodgedQuestions: idx === 0 ? input.dodgedQuestions : [],
-          stageStatus: input.stageStatus,
-          aiMode: input.aiMode,
-          createdAt: new Date(nowMs + idx + 1).toISOString(),
-        })
-      );
+      const bubbles: OpponentReplyBubble[] =
+        input.replyBubbles && input.replyBubbles.length > 0
+          ? input.replyBubbles
+          : input.replyMessages.map((text) => {
+              const decoded = inferOpponentSentenceIntent(text);
+              return {
+                content: text,
+                intentTag: decoded.tag,
+                latentIntent: decoded.intent,
+              };
+            });
+
+      const opponentMessages: ChatMessage[] = bubbles.map((bubble, idx) => ({
+        id: makeId("msg"),
+        sessionId: session.id,
+        role: "opponent",
+        content: bubble.content,
+        turnIndex: nextTurn,
+        bubbleIndex: idx,
+        innerMonologue: bubble.latentIntent,
+        intentTag: bubble.intentTag,
+        latentIntent: bubble.latentIntent,
+        stateDelta: idx === 0 ? input.stateDelta : null,
+        dodgedQuestions: idx === 0 ? input.dodgedQuestions : [],
+        stageStatus: input.stageStatus,
+        aiMode: input.aiMode,
+        createdAt: new Date(nowMs + idx + 1).toISOString(),
+      }));
 
       const nextMetrics: StateMetrics = {
         trust: clamp(session.metrics.trust + input.stateDelta.trust, 0, 100),

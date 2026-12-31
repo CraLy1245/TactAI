@@ -14,13 +14,15 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api } from "../../src/api/client";
 import { SegmentedControl } from "../../src/components/SegmentedControl";
 import { useAppSettings } from "../../src/context/AppSettingsContext";
-import { getStageLabel, theme, useCompactLayout } from "../../src/theme";
+import { getStageLabel, useAppTheme, useCompactLayout, useThemedStyles, type AppTheme } from "../../src/theme";
 import type { SessionSummary } from "../../src/types";
 import { formatShortTime } from "../../src/utils/native";
 
 type ChatFilter = "all" | "active" | "completed";
 
 export default function ChatsListScreen() {
+  const theme = useAppTheme();
+  const styles = useThemedStyles(createStyles);
   const insets = useSafeAreaInsets();
   const { padX, isShort } = useCompactLayout();
   const { refreshStorageStats } = useAppSettings();
@@ -224,7 +226,7 @@ export default function ChatsListScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (theme: AppTheme) => StyleSheet.create({
   screen: {
     flex: 1,
     backgroundColor: theme.colors.bg,
@@ -274,7 +276,7 @@ const styles = StyleSheet.create({
     width: 44,
     height: 44,
     borderRadius: 11,
-    backgroundColor: "rgba(7, 193, 96, 0.12)",
+    backgroundColor: theme.colors.primaryMuted,
     borderWidth: 1,
     borderColor: theme.colors.primaryBorder,
     alignItems: "center",
@@ -296,7 +298,7 @@ const styles = StyleSheet.create({
     paddingVertical: 1,
   },
   scoreBadgeText: {
-    color: "#09090B",
+    color: theme.colors.onGold,
     fontSize: 9,
     fontWeight: "800",
     fontVariant: ["tabular-nums"],
@@ -411,7 +413,7 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   goBtnText: {
-    color: "#FFFFFF",
+    color: theme.colors.onAccent,
     fontSize: 13.5,
     fontWeight: "700",
   },

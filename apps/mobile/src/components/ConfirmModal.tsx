@@ -1,6 +1,6 @@
 import React from "react";
 import { Modal, Pressable, StyleSheet, Text, View } from "react-native";
-import { theme } from "../theme";
+import { useAppTheme, useThemedStyles, type AppTheme } from "../theme";
 
 interface ConfirmModalProps {
   visible: boolean;
@@ -23,6 +23,9 @@ export function ConfirmModal({
   onConfirm,
   onCancel,
 }: ConfirmModalProps) {
+  const theme = useAppTheme();
+  const styles = useThemedStyles(createStyles);
+
   return (
     <Modal
       visible={visible}
@@ -54,61 +57,62 @@ export function ConfirmModal({
   );
 }
 
-const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    backgroundColor: "rgba(0,0,0,0.72)",
-    justifyContent: "center",
-    alignItems: "center",
-    padding: 24,
-  },
-  card: {
-    width: "100%",
-    maxWidth: 340,
-    backgroundColor: theme.colors.surfaceHero,
-    borderRadius: theme.radius.lg,
-    borderWidth: 1,
-    borderColor: theme.colors.borderLight,
-    padding: 18,
-    gap: 10,
-  },
-  title: {
-    color: theme.colors.textPrimary,
-    fontSize: 16,
-    fontWeight: "700",
-  },
-  message: {
-    color: theme.colors.textSecondary,
-    fontSize: 13,
-    lineHeight: 19,
-  },
-  actions: {
-    flexDirection: "row",
-    gap: 10,
-    marginTop: 8,
-  },
-  cancelBtn: {
-    flex: 1,
-    backgroundColor: theme.colors.surfaceRaised,
-    borderRadius: theme.radius.sm,
-    paddingVertical: 10,
-    alignItems: "center",
-  },
-  cancelText: {
-    color: theme.colors.textSecondary,
-    fontSize: 14,
-    fontWeight: "600",
-  },
-  confirmBtn: {
-    flex: 1,
-    backgroundColor: theme.colors.primary,
-    borderRadius: theme.radius.sm,
-    paddingVertical: 10,
-    alignItems: "center",
-  },
-  confirmText: {
-    color: "#FFFFFF",
-    fontSize: 14,
-    fontWeight: "700",
-  },
-});
+const createStyles = (theme: AppTheme) =>
+  StyleSheet.create({
+    backdrop: {
+      flex: 1,
+      backgroundColor: theme.colors.scrim,
+      justifyContent: "center",
+      alignItems: "center",
+      padding: 24,
+    },
+    card: {
+      width: "100%",
+      maxWidth: 340,
+      backgroundColor: theme.colors.surfaceHero,
+      borderRadius: theme.radius.lg,
+      borderWidth: 1,
+      borderColor: theme.colors.borderLight,
+      padding: 18,
+      gap: 10,
+    },
+    title: {
+      color: theme.colors.textPrimary,
+      fontSize: 16,
+      fontWeight: "700",
+    },
+    message: {
+      color: theme.colors.textSecondary,
+      fontSize: 13,
+      lineHeight: 19,
+    },
+    actions: {
+      flexDirection: "row",
+      gap: 10,
+      marginTop: 8,
+    },
+    cancelBtn: {
+      flex: 1,
+      backgroundColor: theme.colors.surfaceRaised,
+      borderRadius: theme.radius.sm,
+      paddingVertical: 10,
+      alignItems: "center",
+    },
+    cancelText: {
+      color: theme.colors.textSecondary,
+      fontSize: 14,
+      fontWeight: "600",
+    },
+    confirmBtn: {
+      flex: 1,
+      backgroundColor: theme.colors.primary,
+      borderRadius: theme.radius.sm,
+      paddingVertical: 10,
+      alignItems: "center",
+    },
+    confirmText: {
+      color: theme.colors.onAccent,
+      fontSize: 14,
+      fontWeight: "700",
+    },
+  });

@@ -4,10 +4,18 @@ import React, {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import {
+  Appearance,
+  Platform,
+  StyleSheet,
+  Text,
+  View,
+  useColorScheme,
+} from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { sanitizeAIConfig, setActiveAIConfig } from "../engine/aiEngine";
 import { localStore } from "../engine/localStore";
@@ -15,7 +23,13 @@ import {
   sanitizeNetworkProxy,
   setActiveNetworkProxy,
 } from "../engine/nativeHttp";
-import { theme } from "../theme";
+import {
+  DARK_THEME,
+  LIGHT_THEME,
+  ThemeContext,
+  type AppTheme,
+  type ThemeModePreference,
+} from "../theme";
 import {
   DEFAULT_AI_CONFIG,
   DEFAULT_NETWORK_PROXY,
@@ -29,6 +43,7 @@ const STORAGE_KEYS = {
   aiConfig: "@tactai/ai_config",
   networkProxy: "@tactai/network_proxy",
   sellerProfile: "@tactai/seller_profile",
+  themeMode: "@tactai/theme_mode",
 };
 
 const LEGACY_STORAGE_KEYS = {
@@ -62,11 +77,14 @@ interface AppSettingsValue {
   aiConfig: AIConfig;
   networkProxy: NetworkProxySettings;
   sellerProfile: SellerProfile;
+  themePreference: ThemeModePreference;
+  resolvedThemeMode: "light" | "dark";
   storageStats: LocalStorageCounts;
   loaded: boolean;
   setAIConfig: (cfg: AIConfig) => Promise<void>;
   setNetworkProxy: (proxy: NetworkProxySettings) => Promise<void>;
   setSellerProfile: (profile: SellerProfile) => Promise<void>;
+  setThemePreference: (pref: ThemeModePreference) => Promise<void>;
   refreshStorageStats: () => Promise<void>;
   showToast: (message: string, tone?: ToastState["tone"]) => void;
 }
@@ -93,6 +111,7 @@ export function AppSettingsProvider({
   children: React.ReactNode;
 }) {
   const insets = useSafeAreaInsets();
+  const systemScheme = useColorScheme();
   const [aiConfig, setAIConfigState] = useState<AIConfig>(DEFAULT_AI_CONFIG);
   const [networkProxy, setNetworkProxyState] = useState<NetworkProxySettings>(
     DEFAULT_NETWORK_PROXY
@@ -100,11 +119,28 @@ export function AppSettingsProvider({
   const [sellerProfile, setSellerProfileState] = useState<SellerProfile>(
     DEFAULT_SELLER_PROFILE
   );
+  const [themePreference, setThemePreferenceState] =
+    useState<ThemeModePreference>("system");
   const [storageStats, setStorageStats] =
     useState<LocalStorageCounts>(EMPTY_COUNTS);
   const [loaded, setLoaded] = useState(false);
   const [toast, setToast] = useState<ToastState | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const resolvedDark =
+    themePreference === "dark"
+      ? true
+      : themePreference === "light"
+        ? false
+        : (systemScheme ?? Appearance.getColorScheme()) === "dark";
+  const activeTheme = resolvedDark ? DARK_THEME : LIGHT_THEME;
+  const styles = useMemo(() => createStyles(activeTheme), [activeTheme]);
+
+  useEffect(() => {
+    if (Platform.OS !== "web" || typeof document === "undefined") return;
+    document.documentElement.style.colorScheme = activeTheme.mode;
+    document.body.style.backgroundColor = activeTheme.colors.bg;
+  }, [activeTheme]);
 
   const refreshStorageStats = useCallback(async () => {
     try {
@@ -118,18 +154,20 @@ export function AppSettingsProvider({
   useEffect(() => {
     (async () => {
       try {
-        const [savedAi, savedProxy, savedProfile, counts] = await Promise.all([
-          readWithLegacy(STORAGE_KEYS.aiConfig, LEGACY_STORAGE_KEYS.aiConfig),
-          readWithLegacy(
-            STORAGE_KEYS.networkProxy,
-            LEGACY_STORAGE_KEYS.networkProxy
-          ),
-          readWithLegacy(
-            STORAGE_KEYS.sellerProfile,
-            LEGACY_STORAGE_KEYS.sellerProfile
-          ),
-          localStore.getCounts(),
-        ]);
+        const [savedAi, savedProxy, savedProfile, savedTheme, counts] =
+          await Promise.all([
+            readWithLegacy(STORAGE_KEYS.aiConfig, LEGACY_STORAGE_KEYS.aiConfig),
+            readWithLegacy(
+              STORAGE_KEYS.networkProxy,
+              LEGACY_STORAGE_KEYS.networkProxy
+            ),
+            readWithLegacy(
+              STORAGE_KEYS.sellerProfile,
+              LEGACY_STORAGE_KEYS.sellerProfile
+            ),
+            AsyncStorage.getItem(STORAGE_KEYS.themeMode),
+            localStore.getCounts(),
+          ]);
         if (savedAi) {
           const parsed = sanitizeAIConfig(JSON.parse(savedAi));
           setAIConfigState(parsed);
@@ -147,6 +185,13 @@ export function AppSettingsProvider({
         if (savedProfile) {
           const parsed = JSON.parse(savedProfile) as Partial<SellerProfile>;
           setSellerProfileState({ ...DEFAULT_SELLER_PROFILE, ...parsed });
+        }
+        if (
+          savedTheme === "system" ||
+          savedTheme === "light" ||
+          savedTheme === "dark"
+        ) {
+          setThemePreferenceState(savedTheme);
         }
         setStorageStats(counts);
       } catch {
@@ -195,6 +240,15 @@ export function AppSettingsProvider({
     }
   }, []);
 
+  const setThemePreference = useCallback(async (pref: ThemeModePreference) => {
+    setThemePreferenceState(pref);
+    try {
+      await AsyncStorage.setItem(STORAGE_KEYS.themeMode, pref);
+    } catch {
+      // ignore
+    }
+  }, []);
+
   const showToast = useCallback(
     (message: string, tone: ToastState["tone"] = "success") => {
       if (toastTimer.current) {
@@ -216,41 +270,46 @@ export function AppSettingsProvider({
 
   const toastColor =
     toast?.tone === "error"
-      ? theme.colors.danger
+      ? activeTheme.colors.danger
       : toast?.tone === "warning"
-        ? theme.colors.gold
+        ? activeTheme.colors.gold
         : toast?.tone === "info"
-          ? theme.colors.info
-          : theme.colors.primary;
+          ? activeTheme.colors.info
+          : activeTheme.colors.primary;
 
   return (
-    <AppSettingsContext.Provider
-      value={{
-        aiConfig,
-        networkProxy,
-        sellerProfile,
-        storageStats,
-        loaded,
-        setAIConfig,
-        setNetworkProxy,
-        setSellerProfile,
-        refreshStorageStats,
-        showToast,
-      }}
-    >
-      {children}
-      {toast ? (
-        <View
-          pointerEvents="none"
-          style={[styles.toastWrap, { top: Math.max(insets.top, 12) + 8 }]}
-        >
-          <View style={[styles.toastBox, { borderColor: toastColor }]}>
-            <View style={[styles.toastDot, { backgroundColor: toastColor }]} />
-            <Text style={styles.toastText}>{toast.message}</Text>
+    <ThemeContext.Provider value={activeTheme}>
+      <AppSettingsContext.Provider
+        value={{
+          aiConfig,
+          networkProxy,
+          sellerProfile,
+          themePreference,
+          resolvedThemeMode: activeTheme.mode,
+          storageStats,
+          loaded,
+          setAIConfig,
+          setNetworkProxy,
+          setSellerProfile,
+          setThemePreference,
+          refreshStorageStats,
+          showToast,
+        }}
+      >
+        {children}
+        {toast ? (
+          <View
+            pointerEvents="none"
+            style={[styles.toastWrap, { top: Math.max(insets.top, 12) + 8 }]}
+          >
+            <View style={[styles.toastBox, { borderColor: toastColor }]}>
+              <View style={[styles.toastDot, { backgroundColor: toastColor }]} />
+              <Text style={styles.toastText}>{toast.message}</Text>
+            </View>
           </View>
-        </View>
-      ) : null}
-    </AppSettingsContext.Provider>
+        ) : null}
+      </AppSettingsContext.Provider>
+    </ThemeContext.Provider>
   );
 }
 
@@ -262,34 +321,35 @@ export function useAppSettings(): AppSettingsValue {
   return ctx;
 }
 
-const styles = StyleSheet.create({
-  toastWrap: {
-    position: "absolute",
-    left: 20,
-    right: 20,
-    alignItems: "center",
-    zIndex: 9999,
-  },
-  toastBox: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    backgroundColor: "#181A22",
-    borderWidth: 1,
-    borderRadius: theme.radius.pill,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    maxWidth: "100%",
-  },
-  toastDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-  },
-  toastText: {
-    color: theme.colors.textPrimary,
-    fontSize: 13,
-    fontWeight: "600",
-    flexShrink: 1,
-  },
-});
+const createStyles = (theme: AppTheme) =>
+  StyleSheet.create({
+    toastWrap: {
+      position: "absolute",
+      left: 20,
+      right: 20,
+      alignItems: "center",
+      zIndex: 9999,
+    },
+    toastBox: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 8,
+      backgroundColor: theme.colors.toastBg,
+      borderWidth: 1,
+      borderRadius: theme.radius.pill,
+      paddingHorizontal: 16,
+      paddingVertical: 10,
+      maxWidth: "100%",
+    },
+    toastDot: {
+      width: 8,
+      height: 8,
+      borderRadius: 4,
+    },
+    toastText: {
+      color: theme.colors.textPrimary,
+      fontSize: 13,
+      fontWeight: "600",
+      flexShrink: 1,
+    },
+  });

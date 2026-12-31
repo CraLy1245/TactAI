@@ -4,16 +4,23 @@ import type {
   DimensionScore,
   DodgedQuestion,
   DraftCheckResult,
+  MessageIntentDecode,
   ReviewMoment,
   ReviewReport,
   ScenarioDraft,
   ScreenshotAnalysisResult,
+  ScreenshotSentenceDecode,
   SellerProfile,
   StageStatus,
   StateDelta,
   StateMetrics,
 } from "../types";
 import { clamp, computeGrade } from "../types";
+import {
+  alignOpeningIntents,
+  inferOpponentSentenceIntent,
+  inferUserSentenceIntent,
+} from "./intentDecoder";
 
 export interface ScenarioSnapshot {
   title: string;
@@ -33,9 +40,19 @@ export interface HistoryMessage {
   content: string;
   turnIndex: number;
   innerMonologue?: string | null;
+  intentTag?: string | null;
+  latentIntent?: string | null;
+}
+
+export interface OpponentReplyBubble {
+  content: string;
+  intentTag: string;
+  latentIntent: string;
 }
 
 export interface OpponentTurnOutput {
+  user_intent: MessageIntentDecode;
+  reply_bubbles: OpponentReplyBubble[];
   reply_messages: string[];
   inner_monologue: string;
   state_delta: StateDelta;
@@ -84,6 +101,16 @@ const RANDOM_SCENARIO_POOL: ScenarioDraft[] = [
       "私模款资料发你了，现在就剩最后一个美亚名额",
       "1000起订95不含税，限价45.99。你们哪家公司做的，先报下体量吧",
     ],
+    openingIntents: [
+      {
+        tag: "制造稀缺",
+        intent: "先抛只剩最后一个名额制造紧迫感，让你不好意思细查实际已供货店铺数和专利状态。",
+      },
+      {
+        tag: "锚定筛选",
+        intent: "把1000台起订和95不含税的高锚点先钉死，同时反问公司和体量，甄别你是不是套图抄板的同行。",
+      },
+    ],
     initialTrust: 30,
     initialGuard: 78,
     initialConcession: 12,
@@ -116,6 +143,16 @@ const RANDOM_SCENARIO_POOL: ScenarioDraft[] = [
     openingMessages: [
       "老板你好，最近原材料刚涨完，58块真没什么利润了",
       "车间开机都是1000台起排的，300台线都开不起来呀",
+    ],
+    openingIntents: [
+      {
+        tag: "成本挡箭",
+        intent: "先用原材料涨价堵住你的砍价嘴，藏住淡季车间空档多、其实还有议价空间的底牌。",
+      },
+      {
+        tag: "锚定门槛",
+        intent: "拿开机成本卡死1000台门槛，试探你是不是真心备货、能不能拿出后续返单计划。",
+      },
     ],
     initialTrust: 45,
     initialGuard: 55,
@@ -150,6 +187,16 @@ const RANDOM_SCENARIO_POOL: ScenarioDraft[] = [
       "退货率12%我真不太信，我们出厂前都抽检过的",
       "是不是海运摔了或者老外不会用？发来我先看看",
     ],
+    openingIntents: [
+      {
+        tag: "否认定责",
+        intent: "先用出厂抽检过给自己托底，尽量把问题定性为个例，掩盖上批省老化测试的隐患。",
+      },
+      {
+        tag: "推责拖延",
+        intent: "先往海运和消费者操作上甩锅，顺便探你手里有没有不良批次视频和后台报告。",
+      },
+    ],
     initialTrust: 25,
     initialGuard: 82,
     initialConcession: 10,
@@ -182,6 +229,16 @@ const RANDOM_SCENARIO_POOL: ScenarioDraft[] = [
     openingMessages: [
       "这个结构要新开两套铝模，模具费4万8少不了",
       "你要独占也行，但量得跟上来，不然厂里白忙活",
+    ],
+    openingIntents: [
+      {
+        tag: "虚报锚点",
+        intent: "把外发约2.8万的模具成本喊到4.8万，留足砍价空间，先看你懂不懂行情。",
+      },
+      {
+        tag: "绑定销量",
+        intent: "嘴上松口能谈独占，但反过来用单量压你，为以后不写清独家或共用模具留后路。",
+      },
     ],
     initialTrust: 40,
     initialGuard: 62,
@@ -216,6 +273,16 @@ const RANDOM_SCENARIO_POOL: ScenarioDraft[] = [
       "Prime Day的单最近都挤一起了，你要现在不打定金我就先排老客户",
       "认证我们一直都有的，你放心下PO就行",
     ],
+    openingIntents: [
+      {
+        tag: "排期施压",
+        intent: "拿旺季插单和老客户排期催你立刻打定金，掩盖当前产线已经排满、容易延期的事实。",
+      },
+      {
+        tag: "模糊回避",
+        intent: "用一直都有口头打包票，避开新款驱动电源还没重新报备ETL认证的硬伤。",
+      },
+    ],
     initialTrust: 34,
     initialGuard: 68,
     initialConcession: 18,
@@ -248,6 +315,16 @@ const RANDOM_SCENARIO_POOL: ScenarioDraft[] = [
     openingMessages: [
       "这款美国市场利润率很漂亮，想拿独家的话年保底1万5起",
       "保证金5万是公司规矩，不然大家签了不推我也难办",
+    ],
+    openingIntents: [
+      {
+        tag: "画饼抬价",
+        intent: "先用高利润率抬高你的预期，再把1.5万台年保底门槛立起来锁住你的销量承诺。",
+      },
+      {
+        tag: "规则挡箭",
+        intent: "把5万保证金包装成公司规矩，提前埋下完不成保底就很难退回的合同风险。",
+      },
     ],
     initialTrust: 28,
     initialGuard: 80,
@@ -282,6 +359,16 @@ const RANDOM_SCENARIO_POOL: ScenarioDraft[] = [
       "老板不好意思啊，这周面料厂全涨价了，你那批返单得按49做",
       "旧价格42真做不了，你不确认的话车间明早先开别家的了",
     ],
+    openingIntents: [
+      {
+        tag: "借涨抬价",
+        intent: "借面料波动一口气加价7元，其实真实涨幅不到2元，想趁你热卖试探你的忍耐上限。",
+      },
+      {
+        tag: "排期施压",
+        intent: "用明早先开别家的最后通牒逼你放弃比价，趁慌乱把49元直接签下来。",
+      },
+    ],
     initialTrust: 32,
     initialGuard: 72,
     initialConcession: 20,
@@ -314,6 +401,16 @@ const RANDOM_SCENARIO_POOL: ScenarioDraft[] = [
     openingMessages: [
       "您好，新客户我们财务规定都是先款后货，账期暂时批不了",
       "样品单拍280一台，不走退换的，您看方便直接拍吗",
+    ],
+    openingIntents: [
+      {
+        tag: "规则挡箭",
+        intent: "搬出财务规范拒绝新客户直接月结，避免承担坏账风险，留出分阶段授信的谈判空间。",
+      },
+      {
+        tag: "测试诚意",
+        intent: "先按280元不退换筛选白嫖党，其实大货满500台后样品费有申请退回的余地。",
+      },
     ],
     initialTrust: 48,
     initialGuard: 52,
@@ -566,6 +663,11 @@ export function demoCustomizeScenarioChat(params: {
     hiddenTraps: hiddenTraps.slice(0, 4),
     keyQuestions: keyQuestions.slice(0, 4),
     openingMessages: [opening1, opening2],
+    openingIntents: alignOpeningIntents([opening1, opening2], undefined, {
+      title,
+      hiddenTraps: hiddenTraps.slice(0, 4),
+      keyQuestions: keyQuestions.slice(0, 4),
+    }),
     initialTrust,
     initialGuard,
     initialConcession,
@@ -900,9 +1002,56 @@ export function demoOpponentTurn(params: {
     stage = "closing";
   }
 
+  const trimmedReplies = replies.slice(0, 2);
+  const user_intent = inferUserSentenceIntent(text, scenario);
+  const seenIntents = new Set<string>();
+  const reply_bubbles: OpponentReplyBubble[] = trimmedReplies.map(
+    (bubbleText, idx) => {
+      const inferred = inferOpponentSentenceIntent(
+        bubbleText,
+        scenario,
+        scenario.hiddenTraps[idx]
+      );
+      const customNote = idx === 0 ? innerMonologue.trim() : "";
+      let latentIntent =
+        customNote && inferred.tag === "稳住试探"
+          ? customNote
+          : inferred.intent;
+      if (idx === 0 && customNote && !seenIntents.has(customNote)) {
+        const bubble1Inferred = trimmedReplies[1]
+          ? inferOpponentSentenceIntent(
+              trimmedReplies[1],
+              scenario,
+              scenario.hiddenTraps[1]
+            ).intent
+          : "";
+        if (customNote !== bubble1Inferred) {
+          latentIntent = customNote;
+        }
+      }
+      if (seenIntents.has(latentIntent)) {
+        const altTrap =
+          scenario.hiddenTraps[idx] || scenario.hiddenTraps[0] || "";
+        latentIntent = altTrap
+          ? `${inferred.intent}（结合当前局势，核心顾虑在于${altTrap}）`
+          : `${inferred.intent}（补充追问你的下一步动作）`;
+      }
+      seenIntents.add(latentIntent);
+      return {
+        content: bubbleText,
+        intentTag: inferred.tag,
+        latentIntent,
+      };
+    }
+  );
+
   return {
-    reply_messages: replies.slice(0, 2),
-    inner_monologue: innerMonologue || "先稳住节奏，看对方下一句怎么说。",
+    user_intent,
+    reply_bubbles,
+    reply_messages: reply_bubbles.map((b) => b.content),
+    inner_monologue:
+      reply_bubbles.map((b) => b.latentIntent).join(" ") ||
+      "先稳住节奏，看对方下一句怎么说。",
     state_delta: {
       trust: clamp(dTrust, -20, 20),
       guard: clamp(dGuard, -20, 20),
@@ -1121,6 +1270,7 @@ export function demoReviewReport(params: {
       opponentReply:
         firstTurnOpp?.content || "对方还在观望，要求先确认合作背景。",
       innerMonologue:
+        firstTurnOpp?.latentIntent ||
         firstTurnOpp?.innerMonologue ||
         "买家切入点比较实在，不像纯来白嫖图纸的，先看他后面怎么谈。",
       analysis: didProbe
@@ -1138,6 +1288,7 @@ export function demoReviewReport(params: {
       opponentReply:
         lastTurnOpp?.content || "起订量是公司死规定，你先报下体量吧。",
       innerMonologue:
+        lastTurnOpp?.latentIntent ||
         lastTurnOpp?.innerMonologue ||
         "先用起订量试探他，没摸清体量之前先不透露真实底线。",
       analysis:
@@ -1157,7 +1308,7 @@ export function demoReviewReport(params: {
     highlights,
     mistakes,
     nextDrillTip:
-      "下次可以切到盲测模式，把数值和对方想法藏起来练一遍，重点看自己能不能先把身份交代清楚，再把对方跳过的题追回来。",
+      "下次可以切到盲测模式，把数值和每句话解码藏起来练一遍，重点看自己能不能先把身份交代清楚，再把对方跳过的题追回来。",
     modelUsed: "demo-engine",
     fallbackUsed: false,
     aiMode: "demo",
@@ -1169,7 +1320,37 @@ export function demoScreenshotAnalysis(params: {
   note?: string;
 }): ScreenshotAnalysisResult {
   const { imageCount, note } = params;
-  const contextHint = note?.trim() ? `结合你的备注（${note.trim()}），` : "";
+  const trimmedNote = note?.trim() || "";
+  const contextHint = trimmedNote ? `结合你的备注（${trimmedNote}），` : "";
+
+  const sentenceDecodes: ScreenshotSentenceDecode[] = [
+    {
+      speaker: "opponent",
+      quote: "私模款现在就剩最后一个美亚名额，1000起订95不含税",
+      tag: "制造稀缺",
+      intent: "用名额只剩一个催你快定排期，同时先把高起订和不含税锚点钉死，压缩你核查资质的时间。",
+    },
+    {
+      speaker: "user",
+      quote: trimmedNote
+        ? `（背景备注）${trimmedNote}`
+        : "这款专利下证了吗？能不能300台先试一单",
+      tag: "试探追问",
+      intent: "想同时核实风险并压低首单门槛，但如果还没报明公司和销量体量，工厂容易防着你是套资料同行。",
+    },
+    {
+      speaker: "opponent",
+      quote: "资质放心，老客户卖美国一直没事，你先报下体量",
+      tag: "模糊回避",
+      intent: "拿老客户背书避开专利是否下证和认证抬头的正面回答，反过来把球踢给你要体量信息。",
+    },
+    {
+      speaker: "opponent",
+      quote: "刚才你问的条件老板这边卡得挺死，起订量真松不了",
+      tag: "规则挡箭",
+      intent: "把拒绝推给老板和公司规定，测试你是不是着急拿货、愿不愿意先接受高门槛或放弃验货约束。",
+    },
+  ];
 
   return {
     situationSummary: `${contextHint}已读取 ${imageCount} 张微信截图。当前对方报出了较高起订量和强硬限价，同时用名额紧张催你表态，对合规证明、认证抬头和实际控价情况没有正面回答。`,
@@ -1181,6 +1362,7 @@ export function demoScreenshotAnalysis(params: {
       "专利下证状态和UL、FCC认证还没有正面回复",
       "还没有约定第三方验货合格后再付尾款",
     ],
+    sentenceDecodes,
     suggestedReplies: [
       {
         style: "温和稳妥",
@@ -1205,7 +1387,7 @@ export function demoScreenshotAnalysis(params: {
       title: "截图还原：强势私模厂销售",
       difficulty: "实战克隆",
       category: "微信截图还原",
-      description: `根据 ${imageCount} 张微信截图整理的对话场景。${note?.trim() || "对方态度强硬，强调起订量与限价并回避合规细节。"}`,
+      description: `根据 ${imageCount} 张微信截图整理的对话场景。${trimmedNote || "对方态度强硬，强调起订量与限价并回避合规细节。"}`,
       opponentName: "王经理",
       opponentRole: "销售经理",
       opponentCompany: "截图还原供应商",
@@ -1227,6 +1409,16 @@ export function demoScreenshotAnalysis(params: {
       openingMessages: [
         "刚才你问的条件老板这边卡得挺死，起订量真松不了",
         "咱们先说实话，你们美亚店铺现在一个月大概能跑多少台？",
+      ],
+      openingIntents: [
+        {
+          tag: "规则挡箭",
+          intent: "搬出老板卡死条件，避免直接报底线，同时测试你的急迫程度。",
+        },
+        {
+          tag: "筛选体量",
+          intent: "摸清你店铺的真实月销量，判断你值不值得让步，顺便防着同行套价。",
+        },
       ],
       initialTrust: 32,
       initialGuard: 75,

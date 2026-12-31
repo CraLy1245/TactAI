@@ -16,7 +16,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api } from "../src/api/client";
 import { useAppSettings } from "../src/context/AppSettingsContext";
 import { isGeminiConfigured } from "../src/engine/aiEngine";
-import { getDifficultyBadgeStyle, theme } from "../src/theme";
+import { getDifficultyBadgeStyle, useAppTheme, useThemedStyles, type AppTheme } from "../src/theme";
 import type { BuilderChatMessage, ScenarioDraft } from "../src/types";
 import { triggerHaptic } from "../src/utils/native";
 
@@ -33,6 +33,8 @@ const INITIAL_GREETING: BuilderChatMessage = {
 };
 
 export default function ScenarioBuilderScreen() {
+  const theme = useAppTheme();
+  const styles = useThemedStyles(createStyles);
   const insets = useSafeAreaInsets();
   const { aiConfig, sellerProfile, refreshStorageStats, showToast } =
     useAppSettings();
@@ -129,6 +131,7 @@ export default function ScenarioBuilderScreen() {
         hiddenTraps: draft.hiddenTraps,
         keyQuestions: draft.keyQuestions,
         openingMessages: draft.openingMessages,
+        openingIntents: draft.openingIntents,
         initialTrust: draft.initialTrust,
         initialGuard: draft.initialGuard,
         initialConcession: draft.initialConcession,
@@ -150,7 +153,7 @@ export default function ScenarioBuilderScreen() {
     }
   };
 
-  const diffStyle = draft ? getDifficultyBadgeStyle(draft.difficulty) : null;
+  const diffStyle = draft ? getDifficultyBadgeStyle(draft.difficulty, theme) : null;
 
   return (
     <KeyboardAvoidingView
@@ -307,10 +310,10 @@ export default function ScenarioBuilderScreen() {
               onPress={handleConfirmStart}
             >
               {starting ? (
-                <ActivityIndicator size="small" color="#FFFFFF" />
+                <ActivityIndicator size="small" color={theme.colors.onAccent} />
               ) : (
                 <>
-                  <Play size={14} color="#FFFFFF" fill="#FFFFFF" />
+                  <Play size={14} color={theme.colors.onAccent} fill={theme.colors.onAccent} />
                   <Text style={styles.startBtnText}>确认创建并开始实战</Text>
                 </>
               )}
@@ -346,7 +349,7 @@ export default function ScenarioBuilderScreen() {
           disabled={!input.trim() || sending}
           onPress={() => handleSend()}
         >
-          <Send size={14} color="#FFFFFF" />
+          <Send size={14} color={theme.colors.onAccent} />
           <Text style={styles.sendBtnText}>发送</Text>
         </Pressable>
       </View>
@@ -354,13 +357,13 @@ export default function ScenarioBuilderScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (theme: AppTheme) => StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: theme.colors.bg,
   },
   demoNotice: {
-    backgroundColor: "rgba(240, 185, 11, 0.1)",
+    backgroundColor: theme.colors.goldSurface,
     borderBottomWidth: 1,
     borderBottomColor: theme.colors.goldBorder,
     paddingHorizontal: 14,
@@ -390,7 +393,7 @@ const styles = StyleSheet.create({
     width: 34,
     height: 34,
     borderRadius: 6,
-    backgroundColor: "#2C3531",
+    backgroundColor: theme.colors.avatarOppBg,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -401,6 +404,8 @@ const styles = StyleSheet.create({
   },
   assistantBubble: {
     backgroundColor: theme.colors.bubbleOpponent,
+    borderWidth: theme.isDark ? 0 : StyleSheet.hairlineWidth,
+    borderColor: theme.colors.border,
     borderRadius: 8,
     borderTopLeftRadius: 2,
     paddingHorizontal: 12,
@@ -435,12 +440,12 @@ const styles = StyleSheet.create({
     width: 34,
     height: 34,
     borderRadius: 6,
-    backgroundColor: "#1F5D38",
+    backgroundColor: theme.colors.avatarUserBg,
     alignItems: "center",
     justifyContent: "center",
   },
   userAvatarText: {
-    color: "#FFFFFF",
+    color: theme.colors.onAccent,
     fontSize: 13,
     fontWeight: "700",
   },
@@ -462,7 +467,7 @@ const styles = StyleSheet.create({
     paddingVertical: 9,
   },
   starterText: {
-    color: "#DCDCDC",
+    color: theme.colors.textBody,
     fontSize: 13,
     lineHeight: 18,
   },
@@ -505,7 +510,7 @@ const styles = StyleSheet.create({
     backgroundColor: theme.colors.surface,
     borderRadius: theme.radius.lg,
     borderWidth: 1,
-    borderColor: "rgba(7, 193, 96, 0.4)",
+    borderColor: theme.colors.primaryBorder,
     padding: 14,
     gap: 8,
     marginTop: 4,
@@ -539,7 +544,7 @@ const styles = StyleSheet.create({
     fontSize: 12,
   },
   previewDesc: {
-    color: "#CFCFCF",
+    color: theme.colors.textBody,
     fontSize: 12,
     lineHeight: 18,
   },
@@ -557,7 +562,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 5,
     borderWidth: 1,
-    borderColor: "#262626",
+    borderColor: theme.colors.border,
   },
   metricLabel: {
     color: theme.colors.textTertiary,
@@ -580,7 +585,7 @@ const styles = StyleSheet.create({
     fontWeight: "600",
   },
   openingLine: {
-    color: "#E0E0E0",
+    color: theme.colors.textBody,
     fontSize: 12,
     lineHeight: 17,
   },
@@ -595,7 +600,7 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   startBtnText: {
-    color: "#FFFFFF",
+    color: theme.colors.onAccent,
     fontSize: 14,
     fontWeight: "700",
   },
@@ -636,11 +641,11 @@ const styles = StyleSheet.create({
     backgroundColor: theme.colors.primary,
   },
   sendBtnDisabled: {
-    backgroundColor: "#2A4737",
+    backgroundColor: theme.colors.sendDisabledBg,
     opacity: 0.6,
   },
   sendBtnText: {
-    color: "#FFFFFF",
+    color: theme.colors.onAccent,
     fontSize: 12,
     fontWeight: "700",
   },

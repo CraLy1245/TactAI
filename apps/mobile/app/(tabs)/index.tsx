@@ -29,8 +29,10 @@ import { useAppSettings } from "../../src/context/AppSettingsContext";
 import { isGeminiConfigured } from "../../src/engine/aiEngine";
 import {
   getDifficultyBadgeStyle,
-  theme,
+  useAppTheme,
   useCompactLayout,
+  useThemedStyles,
+  type AppTheme,
 } from "../../src/theme";
 import type { Scenario, ScenarioDraft } from "../../src/types";
 import { triggerHaptic } from "../../src/utils/native";
@@ -53,6 +55,8 @@ function getSourceLabel(source: string): string {
 }
 
 export default function ScenariosScreen() {
+  const theme = useAppTheme();
+  const styles = useThemedStyles(createStyles);
   const insets = useSafeAreaInsets();
   const { padX, cardPad, gap, btnHeight, isShort } = useCompactLayout();
   const {
@@ -146,6 +150,7 @@ export default function ScenariosScreen() {
         hiddenTraps: rolledDraft.hiddenTraps,
         keyQuestions: rolledDraft.keyQuestions,
         openingMessages: rolledDraft.openingMessages,
+        openingIntents: rolledDraft.openingIntents,
         initialTrust: rolledDraft.initialTrust,
         initialGuard: rolledDraft.initialGuard,
         initialConcession: rolledDraft.initialConcession,
@@ -208,7 +213,7 @@ export default function ScenariosScreen() {
         );
 
   const rolledDiffStyle = rolledDraft
-    ? getDifficultyBadgeStyle(rolledDraft.difficulty)
+    ? getDifficultyBadgeStyle(rolledDraft.difficulty, theme)
     : null;
 
   return (
@@ -365,10 +370,10 @@ export default function ScenariosScreen() {
                   onPress={handleRollRandom}
                 >
                   {rolling ? (
-                    <ActivityIndicator size="small" color="#FFFFFF" />
+                    <ActivityIndicator size="small" color={theme.colors.onAccent} />
                   ) : (
                     <>
-                      <Shuffle size={15} color="#FFFFFF" />
+                      <Shuffle size={15} color={theme.colors.onAccent} />
                       <Text style={styles.primaryBtnText}>随机生成场景</Text>
                     </>
                   )}
@@ -439,10 +444,10 @@ export default function ScenariosScreen() {
                       onPress={handleStartRolled}
                     >
                       {startingRolled ? (
-                        <ActivityIndicator size="small" color="#FFFFFF" />
+                        <ActivityIndicator size="small" color={theme.colors.onAccent} />
                       ) : (
                         <>
-                          <Play size={14} color="#FFFFFF" fill="#FFFFFF" />
+                          <Play size={14} color={theme.colors.onAccent} fill={theme.colors.onAccent} />
                           <Text style={styles.primaryBtnText}>开始实战</Text>
                         </>
                       )}
@@ -579,7 +584,7 @@ export default function ScenariosScreen() {
               </View>
             ) : (
               visibleScenarios.map((scenario) => {
-                const diff = getDifficultyBadgeStyle(scenario.difficulty);
+                const diff = getDifficultyBadgeStyle(scenario.difficulty, theme);
                 const isStarting = startingId === scenario.id;
 
                 return (
@@ -681,10 +686,10 @@ export default function ScenariosScreen() {
                       onPress={() => handleStartSaved(scenario)}
                     >
                       {isStarting ? (
-                        <ActivityIndicator size="small" color="#FFFFFF" />
+                        <ActivityIndicator size="small" color={theme.colors.onAccent} />
                       ) : (
                         <>
-                          <Play size={14} color="#FFFFFF" fill="#FFFFFF" />
+                          <Play size={14} color={theme.colors.onAccent} fill={theme.colors.onAccent} />
                           <Text style={styles.primaryBtnText}>开始实战</Text>
                         </>
                       )}
@@ -710,7 +715,7 @@ export default function ScenariosScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (theme: AppTheme) => StyleSheet.create({
   screen: {
     flex: 1,
     backgroundColor: theme.colors.bg,
@@ -846,7 +851,7 @@ const styles = StyleSheet.create({
     borderRadius: theme.radius.md,
   },
   primaryBtnText: {
-    color: "#FFFFFF",
+    color: theme.colors.onAccent,
     fontSize: 14,
     fontWeight: "700",
   },
@@ -1047,7 +1052,7 @@ const styles = StyleSheet.create({
     paddingVertical: 9,
   },
   emptyBtnText: {
-    color: "#FFFFFF",
+    color: theme.colors.onAccent,
     fontSize: 13,
     fontWeight: "700",
   },
@@ -1079,7 +1084,7 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   retryText: {
-    color: "#FFFFFF",
+    color: theme.colors.onAccent,
     fontSize: 13,
     fontWeight: "700",
   },
@@ -1099,7 +1104,7 @@ const styles = StyleSheet.create({
     width: 42,
     height: 42,
     borderRadius: 11,
-    backgroundColor: "rgba(7, 193, 96, 0.12)",
+    backgroundColor: theme.colors.primaryMuted,
     borderWidth: 1,
     borderColor: theme.colors.primaryBorder,
     alignItems: "center",
@@ -1158,7 +1163,7 @@ const styles = StyleSheet.create({
     fontSize: 11,
   },
   cardDesc: {
-    color: "#C4C4CC",
+    color: theme.colors.textBody,
     fontSize: 12,
     lineHeight: 18,
   },

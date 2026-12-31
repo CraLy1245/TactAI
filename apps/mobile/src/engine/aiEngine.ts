@@ -9,6 +9,7 @@ import {
   type DraftCheckResult,
   type ScenarioDraft,
   type ScreenshotAnalysisResult,
+  type ScreenshotSentenceDecode,
   type SellerProfile,
   type StageStatus,
   type StateMetrics,
@@ -21,11 +22,17 @@ import {
   demoReviewReport,
   demoScreenshotAnalysis,
   type HistoryMessage,
+  type OpponentReplyBubble,
   type OpponentTurnOutput,
   type RandomScenarioOutput,
   type ReviewReportOutput,
   type ScenarioSnapshot,
 } from "./demoEngine";
+import {
+  alignOpeningIntents,
+  inferOpponentSentenceIntent,
+  inferUserSentenceIntent,
+} from "./intentDecoder";
 import {
   buildGeminiInteractionsUrl,
   mapHttpErrorMessage,
@@ -353,16 +360,44 @@ async function callGeminiStructured<T>(params: {
 const OPPONENT_TURN_SCHEMA = {
   type: "object",
   properties: {
-    reply_messages: {
+    user_intent: {
+      type: "object",
+      description:
+        "解码买家刚刚发来的这一句话在工厂眼里暴露出的潜在意图或信号。",
+      properties: {
+        tag: {
+          type: "string",
+          description: "2到5字简短标签，如 背书推进、防备风险、证据锁定、追问核心、情绪施压、过早露底、返单换价、拿样探路",
+        },
+        intent: {
+          type: "string",
+          description: "一句话大白话说明买家这句话想干什么、或者给对方传递了什么信号（15到55字）",
+        },
+      },
+      required: ["tag", "intent"],
+    },
+    reply_bubbles: {
       type: "array",
       description:
-        "1到2条模拟真人在手机微信发送的简短口语化中文回复，每条10到45字，不写长段落，不带表情符号。",
-      items: { type: "string" },
-    },
-    inner_monologue: {
-      type: "string",
-      description:
-        "对手此刻真实的想法（如是否怀疑对方是抄板同行、是否隐瞒已供家数或专利未下证、心里底线是多少）。",
+        "1到2条模拟真人在手机微信发送的简短口语化中文回复。每一条气泡都必须单独解码这一句话背后的真实意图，两条气泡的 latent_intent 不能重复或雷同。",
+      items: {
+        type: "object",
+        properties: {
+          content: {
+            type: "string",
+            description: "10到45字的简短微信回复，不写长段落，不带表情符号",
+          },
+          intent_tag: {
+            type: "string",
+            description: "2到5字简短标签，如 制造稀缺、排期施压、锚定条件、成本挡箭、筛选体量、模糊回避、推责拖延、规则挡箭、条件让步、稳住试探",
+          },
+          latent_intent: {
+            type: "string",
+            description: "针对这一条气泡本身的大白话潜台词和真实算计（15到60字）",
+          },
+        },
+        required: ["content", "intent_tag", "latent_intent"],
+      },
     },
     state_delta: {
       type: "object",
@@ -397,8 +432,8 @@ const OPPONENT_TURN_SCHEMA = {
     },
   },
   required: [
-    "reply_messages",
-    "inner_monologue",
+    "user_intent",
+    "reply_bubbles",
     "state_delta",
     "dodged_questions",
     "stage_status",
@@ -554,6 +589,19 @@ const SCENARIO_DRAFT_PROPERTIES = {
     description: "1到2条模拟真人在微信开场发的短句",
     items: { type: "string" },
   },
+  openingIntents: {
+    type: "array",
+    description:
+      "与 openingMessages 一一对应的每句话潜在意图解码，数量和顺序必须一致。",
+    items: {
+      type: "object",
+      properties: {
+        tag: { type: "string", description: "2到5字标签" },
+        intent: { type: "string", description: "这一句开场白背后的真实算计（15到55字）" },
+      },
+      required: ["tag", "intent"],
+    },
+  },
   initialTrust: { type: "integer" },
   initialGuard: { type: "integer" },
   initialConcession: { type: "integer" },
@@ -574,6 +622,7 @@ const SCENARIO_DRAFT_REQUIRED = [
   "hiddenTraps",
   "keyQuestions",
   "openingMessages",
+  "openingIntents",
   "initialTrust",
   "initialGuard",
   "initialConcession",
@@ -593,6 +642,21 @@ const SCREENSHOT_ANALYSIS_SCHEMA = {
     opponentIntent: { type: "string" },
     detectedStage: { type: "string" },
     riskFlags: { type: "array", items: { type: "string" } },
+    sentenceDecodes: {
+      type: "array",
+      description:
+        "按时间顺序逐条摘录截图里的每一句关键微信气泡（对方和我方都要），并单独解码每一句话背后的潜在意图。",
+      items: {
+        type: "object",
+        properties: {
+          speaker: { type: "string", enum: ["opponent", "user"] },
+          quote: { type: "string", description: "截图里的原话摘录" },
+          tag: { type: "string", description: "2到5字意图标签" },
+          intent: { type: "string", description: "这一句话背后的潜在意图或传递的信号" },
+        },
+        required: ["speaker", "quote", "tag", "intent"],
+      },
+    },
     suggestedReplies: {
       type: "array",
       description: "给出3条不同策略的下一句微信回复建议",
@@ -614,6 +678,7 @@ const SCREENSHOT_ANALYSIS_SCHEMA = {
     "opponentIntent",
     "detectedStage",
     "riskFlags",
+    "sentenceDecodes",
     "suggestedReplies",
     "extractedScenario",
   ],
@@ -668,8 +733,25 @@ function normalizeScenarioDraft(
   fallbackTitle = "自定义供应链谈判"
 ): ScenarioDraft {
   const oppName = String(ex?.opponentName || "供应商销售").trim();
+  const title = String(ex?.title || fallbackTitle).trim();
+  const hiddenTraps = Array.isArray(ex?.hiddenTraps)
+    ? ex.hiddenTraps.map(String).filter(Boolean).slice(0, 5)
+    : [];
+  const keyQuestions = Array.isArray(ex?.keyQuestions)
+    ? ex.keyQuestions.map(String).filter(Boolean).slice(0, 5)
+    : [];
+  const openingMessages =
+    Array.isArray(ex?.openingMessages) && ex.openingMessages.length > 0
+      ? ex.openingMessages.map(String).filter(Boolean).slice(0, 2)
+      : ["你好，这款常规起订量不低，你先说下需求量吧"];
+  const openingIntents = alignOpeningIntents(
+    openingMessages,
+    ex?.openingIntents,
+    { title, hiddenTraps, keyQuestions }
+  );
+
   return {
-    title: String(ex?.title || fallbackTitle).trim(),
+    title,
     difficulty: String(ex?.difficulty || "进阶").trim(),
     category: String(ex?.category || "供应链谈判").trim(),
     description: String(ex?.description || "跨境供应链微信谈判练习场景").trim(),
@@ -686,16 +768,10 @@ function normalizeScenarioDraft(
     dealContext: String(
       ex?.dealContext || "围绕价格、起订量、认证和验货条款沟通"
     ).trim(),
-    hiddenTraps: Array.isArray(ex?.hiddenTraps)
-      ? ex.hiddenTraps.map(String).filter(Boolean).slice(0, 5)
-      : [],
-    keyQuestions: Array.isArray(ex?.keyQuestions)
-      ? ex.keyQuestions.map(String).filter(Boolean).slice(0, 5)
-      : [],
-    openingMessages:
-      Array.isArray(ex?.openingMessages) && ex.openingMessages.length > 0
-        ? ex.openingMessages.map(String).filter(Boolean).slice(0, 2)
-        : ["你好，这款常规起订量不低，你先说下需求量吧"],
+    hiddenTraps,
+    keyQuestions,
+    openingMessages,
+    openingIntents,
     initialTrust: clamp(ex?.initialTrust ?? 35, 10, 90),
     initialGuard: clamp(ex?.initialGuard ?? 65, 10, 95),
     initialConcession: clamp(ex?.initialConcession ?? 20, 5, 80),
@@ -730,8 +806,8 @@ ${scenario.keyQuestions.map((q, i) => `${i + 1}. ${q}`).join("\n")}
 买家名片参考：${formatSellerContext(sellerProfile)}
 
 输出规则：
-1. reply_messages 只能输出 1 到 2 条短句，还原真人在手机微信上的打字习惯（简短、口语化、有停顿感），不要写首先其次或感谢咨询这类客服话。
-2. inner_monologue 用第一人称写你此刻真实想法和算计，大白话直接说。
+1. user_intent 必须解码买家刚刚发来的这一句话暴露了什么意图或信号（tag 用2到5字短标签，intent 用一句大白话说清楚）。
+2. reply_bubbles 只能输出 1 到 2 条短句，还原真人在手机微信上的打字习惯（简短、口语化、有停顿感），不要写首先其次或感谢咨询这类客服话。每一条气泡都必须单独给出贴合该句话本身的 intent_tag（2到5字）和 latent_intent（第一人称大白话潜台词和真实算计），如果输出 2 条气泡，两条的 latent_intent 必须各讲各的算计，严禁重复。
 3. state_delta 依据买家话术真实评分变化（-20到+20）。没报身份就压价或要资料必须拉高 guard。
 4. dodged_questions：只要你在本轮模糊带过或跳过了买家提到的关键问题（例如美国专利、UL或FCC认证、华氏度切换、真实供货家数、AQL验货、偷换开关等），就必须在 dodged_questions 中诚实记录并给出 suggestedFollowUp。${STYLE_GUARDRAIL}`;
 
@@ -742,11 +818,18 @@ ${formatTranscript(history)}
 买家刚刚发来新消息：
 "${userMessage}"
 
-请以工厂角色生成下一轮响应。`;
+请以工厂角色生成下一轮响应，并完成买家该句与我方每一条回复气泡的潜在意图解码。`;
 
   const parsed = await callGeminiStructured<{
-    reply_messages: string[];
-    inner_monologue: string;
+    user_intent?: {
+      tag?: string;
+      intent?: string;
+    };
+    reply_bubbles?: Array<{
+      content?: string;
+      intent_tag?: string;
+      latent_intent?: string;
+    }>;
     state_delta: {
       trust: number;
       guard: number;
@@ -769,15 +852,51 @@ ${formatTranscript(history)}
     label: "generateOpponentTurn",
   });
 
-  const validReplies = (parsed.reply_messages || [])
-    .map((s) => String(s).trim())
-    .filter(Boolean)
+  const fallbackUserIntent = inferUserSentenceIntent(userMessage, scenario);
+  const user_intent = {
+    tag: String(parsed.user_intent?.tag || "").trim() || fallbackUserIntent.tag,
+    intent:
+      String(parsed.user_intent?.intent || "").trim() ||
+      fallbackUserIntent.intent,
+  };
+
+  const rawBubbles = Array.isArray(parsed.reply_bubbles)
+    ? parsed.reply_bubbles
+    : [];
+  const reply_bubbles: OpponentReplyBubble[] = rawBubbles
+    .map((b, idx) => {
+      const content = String(b?.content || "").trim();
+      if (!content) return null;
+      const inferred = inferOpponentSentenceIntent(
+        content,
+        scenario,
+        scenario.hiddenTraps[idx]
+      );
+      return {
+        content,
+        intentTag: String(b?.intent_tag || "").trim() || inferred.tag,
+        latentIntent:
+          String(b?.latent_intent || "").trim() || inferred.intent,
+      };
+    })
+    .filter((b): b is OpponentReplyBubble => Boolean(b))
     .slice(0, 2);
 
+  if (reply_bubbles.length === 0) {
+    const fallbackText = "我这边先确认一下，你再说具体点";
+    const inferred = inferOpponentSentenceIntent(fallbackText, scenario);
+    reply_bubbles.push({
+      content: fallbackText,
+      intentTag: inferred.tag,
+      latentIntent: inferred.intent,
+    });
+  }
+
   return {
-    reply_messages:
-      validReplies.length > 0 ? validReplies : ["我这边先确认一下，你再说具体点"],
-    inner_monologue: String(parsed.inner_monologue || "先稳住观察对方意图。"),
+    user_intent,
+    reply_bubbles,
+    reply_messages: reply_bubbles.map((b) => b.content),
+    inner_monologue: reply_bubbles.map((b) => b.latentIntent).join(" "),
     state_delta: {
       trust: clamp(parsed.state_delta?.trust ?? 0, -25, 25),
       guard: clamp(parsed.state_delta?.guard ?? 0, -25, 25),
@@ -890,14 +1009,18 @@ export async function generateReviewReport(params: {
 隐藏陷阱：${params.scenario.hiddenTraps.join("；")}
 终局状态：信任=${params.finalMetrics.trust}，防备=${params.finalMetrics.guard}，让步=${params.finalMetrics.concession}，紧迫=${params.finalMetrics.urgency}
 
-完整对话记录（含对方想法）：
+完整对话记录（含每句话的潜在意图解码）：
 ${params.messages
-  .map(
-    (m) =>
-      `第${m.turnIndex}轮 ${m.role === "user" ? "买家" : "工厂"}：${m.content}${
-        m.innerMonologue ? ` （对方想法：${m.innerMonologue}）` : ""
-      }`
-  )
+  .map((m) => {
+    const roleLabel =
+      m.role === "user" ? "买家" : m.role === "opponent" ? "工厂" : "系统";
+    const intentText = (m.latentIntent || m.innerMonologue || "").trim();
+    const tagPrefix = m.intentTag?.trim() ? `${m.intentTag.trim()}：` : "";
+    const noteLabel = m.role === "user" ? "我方信号" : "对方意图";
+    return `第${m.turnIndex}轮 ${roleLabel}：${m.content}${
+      intentText ? ` （${noteLabel} ${tagPrefix}${intentText}）` : ""
+    }`;
+  })
   .join("\n")}
 
 请生成复盘报告。`;
@@ -1007,8 +1130,9 @@ export async function analyzeWeChatScreenshots(params: {
   const systemInstruction = `你是熟悉跨境电商供应链的老采购，通过微信聊天截图判断工厂销售的施压套路、真实意图和避而不谈的问题。
 请分析用户上传的 1 到 5 张微信聊天记录截图（左侧通常为工厂或供应商，右侧为卖家本人）：
 1. 总结当前局势 situationSummary、对方真实意图 opponentIntent、当前阶段 detectedStage 和风险点 riskFlags；
-2. 给出 3 条不同风格的下一句微信回复建议，带入卖家身份名片，口语化可直接复制发送；
-3. 生成 extractedScenario，让用户可还原这位对手进模拟聊天室继续练（openingMessages 摘取或还原对方最新发来的 1 到 2 句话）。${STYLE_GUARDRAIL}`;
+2. 按时间顺序提取截图里的每一句关键微信气泡放入 sentenceDecodes（speaker 区分 opponent 和 user），逐句解码这句话背后的潜在意图或暴露出的信号（tag 用2到5字短标签，intent 用一句大白话）；
+3. 给出 3 条不同风格的下一句微信回复建议，带入卖家身份名片，口语化可直接复制发送；
+4. 生成 extractedScenario，让用户可还原这位对手进模拟聊天室继续练（openingMessages 摘取或还原对方最新发来的 1 到 2 句话，openingIntents 与 openingMessages 一一对应解码每句开场白的意图）。${STYLE_GUARDRAIL}`;
 
   const inputParts: Array<
     | { type: "text"; text: string }
@@ -1018,7 +1142,7 @@ export async function analyzeWeChatScreenshots(params: {
       type: "text",
       text: `卖家身份名片：${formatSellerContext(params.sellerProfile)}\n卖家补充背景：${
         params.note?.trim() || "无"
-      }\n共上传 ${params.images.length} 张微信聊天截图，请分析局势并给出回复建议与可练习副本。`,
+      }\n共上传 ${params.images.length} 张微信聊天截图，请逐句解码每条关键消息的潜在意图，并给出局势分析、回复建议与可练习副本。`,
     },
     ...params.images.map((img) => ({
       type: "image" as const,
@@ -1039,18 +1163,43 @@ export async function analyzeWeChatScreenshots(params: {
     readTimeout: 150000,
   });
 
+  const normalizedExtracted = normalizeScenarioDraft(
+    parsed.extractedScenario,
+    "截图还原：供应商对手"
+  );
+  const sentenceDecodes: ScreenshotSentenceDecode[] = Array.isArray(
+    parsed.sentenceDecodes
+  )
+    ? parsed.sentenceDecodes
+        .map((item) => {
+          const quote = String(item?.quote || "").trim();
+          if (!quote) return null;
+          const speaker: "opponent" | "user" =
+            item?.speaker === "user" ? "user" : "opponent";
+          const fallback =
+            speaker === "user"
+              ? inferUserSentenceIntent(quote, normalizedExtracted)
+              : inferOpponentSentenceIntent(quote, normalizedExtracted);
+          return {
+            speaker,
+            quote,
+            tag: String(item?.tag || "").trim() || fallback.tag,
+            intent: String(item?.intent || "").trim() || fallback.intent,
+          };
+        })
+        .filter((item): item is ScreenshotSentenceDecode => Boolean(item))
+    : [];
+
   return {
     situationSummary: String(parsed.situationSummary || "已完成截图分析"),
     opponentIntent: String(parsed.opponentIntent || "对方正在试探你的体量与底线"),
     detectedStage: String(parsed.detectedStage || "试探摸底期"),
     riskFlags: Array.isArray(parsed.riskFlags) ? parsed.riskFlags.map(String) : [],
+    sentenceDecodes,
     suggestedReplies: Array.isArray(parsed.suggestedReplies)
       ? parsed.suggestedReplies.slice(0, 3)
       : [],
-    extractedScenario: normalizeScenarioDraft(
-      parsed.extractedScenario,
-      "截图还原：供应商对手"
-    ),
+    extractedScenario: normalizedExtracted,
     aiMode: "gemini",
     modelUsed: activeAIConfig.fastModel,
   };
@@ -1080,7 +1229,7 @@ export async function generateRandomScenario(params: {
 1. 每次随机切换不同地区（深圳、东莞、佛山、宁波、义乌、厦门、泉州、杭州、中山、广州等）和不同品类（私模小家电、家居收纳、户外露营、宠物智能、灯具照明、箱包、蓝牙音频、母婴玩具等）。
 2. 设计真实冲突：如私模控价与伪稀缺名额、淡季砍 MOQ 与阶梯价、大货退货索赔、开模费归属、旺季临时涨价、认证报告抬头不符、交期逾期对赌、账期博弈等。
 3. 必须设置 2 到 3 个合理但隐蔽的 hiddenTraps（工厂不会主动说）以及 2 到 4 个 keyQuestions（买家应该追问到底的问题）。
-4. openingMessages 必须是 1 到 2 条短句，还原微信真实开场。${STYLE_GUARDRAIL}`;
+4. openingMessages 必须是 1 到 2 条短句，还原微信真实开场；openingIntents 必须与 openingMessages 数量和顺序一致，逐句解码每一句开场白背后的意图。${STYLE_GUARDRAIL}`;
 
   const prompt = `随机种子：${seedHint}
 期望难度：${targetDiff}
@@ -1122,7 +1271,7 @@ export async function customizeScenarioChat(params: {
   const systemInstruction = `你是协助亚马逊跨境卖家定制供应链谈判练习场景的助手，通过简短对话帮用户搭出要练的工厂对手和背景。
 规则：
 1. 如果用户第一句话太笼统（没说产品、报价、起订量或想练的冲突点）且未强制生成，设置 ready=false、不输出 scenarioDraft，用 1 到 2 句自然口语追问最缺的 2 个信息并填入 missingHints。
-2. 如果用户已经提供了足够信息（或已聊到第 2 轮及以上，或要求强制生成），设置 ready=true，给出完整且贴合用户描述的 scenarioDraft（含 hiddenTraps、keyQuestions、1 到 2 条微信风格 openingMessages），并在 reply 里简洁告知已生成或已更新，欢迎用户直接开始或继续说修改要求。
+2. 如果用户已经提供了足够信息（或已聊到第 2 轮及以上，或要求强制生成），设置 ready=true，给出完整且贴合用户描述的 scenarioDraft（含 hiddenTraps、keyQuestions、1 到 2 条微信风格 openingMessages 以及一一对应的 openingIntents 意图解码），并在 reply 里简洁告知已生成或已更新，欢迎用户直接开始或继续说修改要求。
 3. 后续轮次如果用户要求改难度、改价格、改起订量、加坑点或换对手性格，必须在上一版基础上保留未要求修改的细节并返回新版 scenarioDraft。${STYLE_GUARDRAIL}`;
 
   const transcript = params.messages

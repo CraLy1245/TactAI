@@ -1,9 +1,10 @@
 import { Tabs } from "expo-router";
 import React from "react";
 import { CustomTabBar } from "../../src/components/CustomTabBar";
-import { theme } from "../../src/theme";
+import { useAppTheme } from "../../src/theme";
 
 export default function TabLayout() {
+  const theme = useAppTheme();
   return (
     <Tabs
       tabBar={(props) => <CustomTabBar {...props} />}

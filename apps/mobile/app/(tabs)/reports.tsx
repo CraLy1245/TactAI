@@ -15,7 +15,7 @@ import { api } from "../../src/api/client";
 import { ScoreTrendChart } from "../../src/components/ScoreTrendChart";
 import { SegmentedControl } from "../../src/components/SegmentedControl";
 import { useAppSettings } from "../../src/context/AppSettingsContext";
-import { theme, useCompactLayout } from "../../src/theme";
+import { useAppTheme, useCompactLayout, useThemedStyles, type AppTheme } from "../../src/theme";
 import { computeGrade, type DimensionScore, type SessionSummary } from "../../src/types";
 import { formatShortTime } from "../../src/utils/native";
 
@@ -31,6 +31,8 @@ const DIM_ORDER: Array<{ key: DimensionScore["key"]; label: string }> = [
 ];
 
 export default function ReportsScreen() {
+  const theme = useAppTheme();
+  const styles = useThemedStyles(createStyles);
   const insets = useSafeAreaInsets();
   const { padX, cardPad, gap, isShort } = useCompactLayout();
   const { refreshStorageStats } = useAppSettings();
@@ -314,7 +316,7 @@ export default function ReportsScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (theme: AppTheme) => StyleSheet.create({
   screen: {
     flex: 1,
     backgroundColor: theme.colors.bg,
@@ -445,7 +447,7 @@ const styles = StyleSheet.create({
   dimTrack: {
     height: 5,
     borderRadius: 3,
-    backgroundColor: "#232530",
+    backgroundColor: theme.colors.trackBg,
     overflow: "hidden",
   },
   dimFill: {
@@ -495,7 +497,7 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   goBtnText: {
-    color: "#FFFFFF",
+    color: theme.colors.onAccent,
     fontSize: 13.5,
     fontWeight: "700",
   },
